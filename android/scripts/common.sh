@@ -27,7 +27,6 @@ if [ "$IS_TERMUX" = 1 ]; then
 	# and pnpm imports packages from its store with hard links by default: copy instead.
 	# Environment variables, so that the nested installs of build/npm/postinstall.ts and
 	# of the remote/ folder use it too.
-	export npm_config_package_import_method=copy
 	export pnpm_config_package_import_method=copy
 	export PNPM_CONFIG_PACKAGE_IMPORT_METHOD=copy
 fi
@@ -54,6 +53,7 @@ declare -A TERMUX_PKGS=(
 	[clang++]="clang"
 	[llvm-ar]="binutils llvm"
 	[pkg-config]="pkg-config"
+	[krb5-config]="krb5"
 	[java]="openjdk-21 openjdk-17"
 	[javac]="openjdk-21 openjdk-17"
 	[keytool]="openjdk-21 openjdk-17"

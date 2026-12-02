@@ -94,18 +94,33 @@ mkdir -p "$BUILD_DIR"
 
 add_build_tools_to_path
 
+# pnpm, in the version pinned by package.json. build/npm/postinstall.ts runs the nested
+# installs with the pnpm of PATH, so it must be installed (not only run with npx).
+ensure_pnpm() {
+	local version
+	version="$(node -p "require('$ROOT/package.json').packageManager.split('@')[1].split('+')[0]")"
+	if command -v pnpm >/dev/null 2>&1 && [ "$(pnpm --version 2>/dev/null)" = "$version" ]; then
+		return 0
+	fi
+	local dir="$BUILD_DIR/pnpm-$version"
+	if [ ! -x "$dir/node_modules/.bin/pnpm" ]; then
+		log "Installing pnpm $version in $dir..."
+		mkdir -p "$dir"
+		npm install --prefix "$dir" --no-save --no-audit --no-fund "pnpm@$version" >/dev/null
+	fi
+	export PATH="$dir/node_modules/.bin:$PATH"
+	hash -r
+	command -v pnpm >/dev/null 2>&1 || die "Could not install pnpm $version"
+}
+
 pnpm_cmd() {
+	ensure_pnpm
 	if [ "$IS_TERMUX" = 1 ] && [ "${1:-}" = install ]; then
 		# No hard links on Android (see scripts/common.sh)
 		shift
 		set -- install --package-import-method=copy "$@"
 	fi
-	if command -v pnpm >/dev/null 2>&1; then
-		pnpm "$@"
-	else
-		# The version pinned in package.json (packageManager)
-		npx --yes "pnpm@$(node -p "require('$ROOT/package.json').packageManager.split('@')[1]")" "$@"
-	fi
+	pnpm "$@"
 }
 
 # --- sdk ---------------------------------------------------------------------------------
@@ -150,7 +165,8 @@ step_sdk() {
 
 step_deps() {
 	ensure_cmds node git python3 make
-	[ "$IS_TERMUX" = 1 ] && ensure_cmds clang clang++ pkg-config
+	# kerberos (a native module of remote/) needs the Kerberos headers
+	[ "$IS_TERMUX" = 1 ] && ensure_cmds clang clang++ pkg-config krb5-config
 	cd "$ROOT"
 	if [ "$IS_TERMUX" = 1 ]; then
 		# The desktop (Electron) native modules can't be built in Termux and are not
@@ -159,6 +175,7 @@ step_deps() {
 		export ELECTRON_SKIP_BINARY_DOWNLOAD=1 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 PUPPETEER_SKIP_DOWNLOAD=1
 		export VSCODE_SEQUENTIAL_NATIVE_INSTALLS=1
 		pnpm_cmd install --ignore-scripts
+		ensure_pnpm
 		node build/npm/postinstall.ts
 	else
 		pnpm_cmd install
