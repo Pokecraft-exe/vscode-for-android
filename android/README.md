@@ -141,6 +141,11 @@ L'étape `server` télécharge les extensions intégrées (js-debug…) via l'AP
 attendez ou fournissez un jeton (sans aucune permission particulière) :
 `GITHUB_TOKEN=<jeton> ./android/build.sh server bootstrap apk`.
 
+La compilation utilise beaucoup de mémoire. Dans Termux, TypeScript 6 remplace TypeScript 7
+(dont le binaire natif est tué par Android) et chaque compilation peut utiliser jusqu'à 4 Go
+(`VSCODE_BUILD_TSC_MEMORY=<Mo>` pour changer cette limite). Fermez les autres applications pendant
+l'étape `server`, ou utilisez `--no-minify`.
+
 ### Signature
 
 Sans configuration, l'APK *release* est signé avec la clé de débogage. Pour votre propre clé,

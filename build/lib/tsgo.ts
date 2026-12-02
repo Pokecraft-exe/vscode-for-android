@@ -55,6 +55,11 @@ export function spawnTsgo(projectPath: string, config: { taskName: string; noEmi
 	} else {
 		args.push('--sourceMap', '--inlineSources');
 	}
+	if (useTs6) {
+		// The JavaScript compiler needs more than Node.js' default heap for the big projects
+		// (extensions/copilot): VSCODE_BUILD_TSC_MEMORY in MB, 4096 by default
+		args.unshift(`--max-old-space-size=${process.env['VSCODE_BUILD_TSC_MEMORY'] || '4096'}`);
+	}
 	const child = cp.spawn(process.execPath, args, {
 		cwd: root,
 		stdio: ['ignore', 'pipe', 'pipe']
@@ -71,7 +76,7 @@ export function spawnTsgo(projectPath: string, config: { taskName: string; noEmi
 	});
 
 	return new Promise<void>((resolve, reject) => {
-		child.on('exit', code => {
+		child.on('exit', (code, signal) => {
 			const allOutput = stdoutData + '\n' + stderrData;
 			const lines = allOutput
 				.split(/\r?\n/)
@@ -91,7 +96,7 @@ export function spawnTsgo(projectPath: string, config: { taskName: string; noEmi
 						fancyLog(ansiColors.red(line));
 					}
 				}
-				reject(new Error(`tsgo exited with code ${code ?? 'unknown'}`));
+				reject(new Error(`tsgo exited with code ${code ?? `unknown (${signal ?? 'no signal'})`}`));
 			}
 		});
 
