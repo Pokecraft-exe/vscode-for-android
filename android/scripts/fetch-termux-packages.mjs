@@ -206,20 +206,31 @@ function* walk(dir) {
 	}
 }
 
-/** Replaces /data/data/com.termux with /data/data/<appId> everywhere (same length). */
+/**
+ * Replaces the data directory of Termux with the one of the app everywhere, in place (same
+ * length): /data/data/com.termux (the prefix, $HOME...) and /data/user/0/com.termux (the
+ * default data directory of termux-exec and of other tools), so that nothing in the APK
+ * refers to the Termux app.
+ */
 function relocatePrefix(prefix, appId) {
-	const from = Buffer.from(TERMUX_DATA_DIR);
-	const to = Buffer.from(`/data/data/${appId}`);
-	if (from.length !== to.length) {
+	const pairs = ['/data/data/', '/data/user/0/'].map(base => ({
+		from: Buffer.from(`${base}${TERMUX_APP_ID}`),
+		to: Buffer.from(`${base}${appId}`),
+	}));
+	if (appId.length !== TERMUX_APP_ID.length) {
 		throw new Error(`The application id "${appId}" must have exactly ${TERMUX_APP_ID.length} characters, like "${TERMUX_APP_ID}"`);
 	}
 	let patched = 0;
 	for (const { full, entry } of walk(prefix)) {
 		if (entry.isSymbolicLink()) {
-			const target = fs.readlinkSync(full);
-			if (target.includes(TERMUX_DATA_DIR)) {
+			let target = fs.readlinkSync(full);
+			const original = target;
+			for (const { from, to } of pairs) {
+				target = target.split(from.toString()).join(to.toString());
+			}
+			if (target !== original) {
 				fs.unlinkSync(full);
-				fs.symlinkSync(target.split(TERMUX_DATA_DIR).join(`/data/data/${appId}`), full);
+				fs.symlinkSync(target, full);
 			}
 			continue;
 		}
@@ -227,13 +238,17 @@ function relocatePrefix(prefix, appId) {
 			continue;
 		}
 		const content = fs.readFileSync(full);
-		let index = content.indexOf(from);
-		if (index === -1) {
-			continue;
+		let changed = false;
+		for (const { from, to } of pairs) {
+			let index = content.indexOf(from);
+			while (index !== -1) {
+				to.copy(content, index);
+				changed = true;
+				index = content.indexOf(from, index + to.length);
+			}
 		}
-		while (index !== -1) {
-			to.copy(content, index);
-			index = content.indexOf(from, index + to.length);
+		if (!changed) {
+			continue;
 		}
 		const mode = fs.statSync(full).mode;
 		fs.chmodSync(full, mode | 0o200);
@@ -241,7 +256,7 @@ function relocatePrefix(prefix, appId) {
 		fs.chmodSync(full, mode);
 		patched++;
 	}
-	log(`Relocated ${patched} files to /data/data/${appId}`);
+	log(`Relocated ${patched} files to the data directory of ${appId}`);
 }
 
 /** Removes what the app does not need, to keep the APK small. */

@@ -9,6 +9,10 @@ Ce dossier contient l'application Android native de VS Code, pensée pour les ta
 L'application embarque tout ce qu'il faut pour fonctionner **hors ligne, sans Termux ni
 serveur distant** :
 
+> Termux ne sert qu'à **compiler** l'APK sur la tablette. À l'exécution, l'application n'a besoin ni
+> de Termux ni d'aucune autre application : Node.js, bash, git, ssh, termux-exec (une bibliothèque)
+> et le serveur VS Code sont dans l'APK, relogés dans `/data/data/io.vsdroid`.
+
 ```
 APK
  └─ assets/bootstrap.zip            extrait au premier lancement dans /data/data/io.vsdroid/files
