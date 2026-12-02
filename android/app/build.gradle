@@ -30,10 +30,10 @@ android {
 	defaultConfig {
 		applicationId appId
 		minSdk vsdroid.getProperty('minSdk').toInteger()
-		// Like Termux: apps that target API 29+ can't execute files of their data
-		// directory (Node.js, bash, git...). The app is installed outside of Google Play.
-		//noinspection ExpiredTargetSdkVersion
-		targetSdk 28
+		// Android 10+ forbids executing files of the data directory: Node.js and ripgrep
+		// are shipped as native libraries (jniLibs), the other programs run through
+		// termux-exec (see scripts/make-bootstrap.mjs)
+		targetSdk 34
 		versionCode versionParts[0] * 1000000 + versionParts[1] * 1000 + versionParts[2]
 		versionName "${vscodeVersion}-${arch}"
 		buildConfigField 'String', 'VSCODE_ARCH', "\"${arch}\""
@@ -76,13 +76,20 @@ android {
 	sourceSets {
 		main {
 			assets.srcDirs += ["${buildDir}/generated/vsdroid/assets"]
+			jniLibs.srcDirs += ["${rootDir}/../.build/android/jniLibs-${arch}"]
+		}
+	}
+
+	packaging {
+		jniLibs {
+			// Extracted to nativeLibraryDir on install: they are executables, run with exec()
+			useLegacyPackaging true
 		}
 	}
 
 	lint {
 		checkReleaseBuilds false
 		abortOnError false
-		disable 'ExpiredTargetSdkVersion', 'OldTargetApi'
 	}
 }
 

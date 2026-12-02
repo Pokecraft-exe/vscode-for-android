@@ -423,10 +423,17 @@ step_server() {
 step_bootstrap() {
 	[ -d "$PREFIX_DIR/usr" ] || die "Run the 'prefix' step first."
 	[ -f "$SERVER_DIR/out/server-main.js" ] || die "Run the 'server' step first."
+	# Executables that the app runs from its APK (nativeLibraryDir), because Android 10+
+	# forbids executing files of the app's data directory: Node.js (the server, which
+	# restarts itself with process.execPath) and ripgrep (static, so the system linker
+	# can't run it). termux-exec runs the other programs with the system linker.
+	local rg="usr/opt/vscode-server/node_modules/@vscode/ripgrep-universal/bin/linux-$ARCH/rg"
 	node "$SCRIPT_DIR/scripts/make-bootstrap.mjs" \
 		--prefix "$PREFIX_DIR/usr" \
 		--server "$SERVER_DIR" \
-		--out "$BOOTSTRAP_ZIP"
+		--out "$BOOTSTRAP_ZIP" \
+		--jni-dir "$BUILD_DIR/jniLibs-$ARCH/$ABI" \
+		--native "usr/bin/node=libnode.so $rg=librg.so"
 }
 
 # --- apk ---------------------------------------------------------------------------------

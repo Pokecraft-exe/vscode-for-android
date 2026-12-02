@@ -54,8 +54,10 @@ BOOTSTRAP="${BOOTSTRAP:-$BUILD_DIR/bootstrap-$ARCH.zip}"
 APP_ID="$(prop applicationId)"
 NAMESPACE=io.vsdroid
 MIN_SDK="$(prop minSdk)"
-# Like Termux: API 29+ forbids executing files of the data directory (see README.md)
-TARGET_SDK=28
+TARGET_SDK=34
+# Node.js and ripgrep, as lib*.so (see scripts/make-bootstrap.mjs)
+JNI_DIR="$BUILD_DIR/jniLibs-$ARCH"
+[ -f "$JNI_DIR/$ABI/libnode.so" ] || die "$JNI_DIR/$ABI/libnode.so not found: run ./android/build.sh bootstrap"
 [ "${#APP_ID}" = 10 ] || die "applicationId '$APP_ID' must have exactly 10 characters (like com.termux)"
 
 VSCODE_VERSION="$(sed -n 's/^[[:space:]]*"version":[[:space:]]*"\([^"]*\)".*/\1/p' "$ROOT/package.json" | head -n1)"
@@ -190,6 +192,10 @@ mkdir -p "$OUT/stage/assets"
 ln -sf "$BOOTSTRAP" "$OUT/stage/assets/bootstrap.zip"
 cp "$BOOTSTRAP.version" "$OUT/stage/assets/bootstrap.version"
 (cd "$OUT/stage" && zip -q -0 "$OUT/unsigned.apk" assets/bootstrap.zip assets/bootstrap.version)
+# The native executables, extracted to nativeLibraryDir on install (extractNativeLibs)
+mkdir -p "$OUT/stage/lib"
+cp -r "$JNI_DIR/$ABI" "$OUT/stage/lib/$ABI"
+(cd "$OUT/stage" && zip -q -r "$OUT/unsigned.apk" "lib/$ABI")
 
 log "zipalign"
 "$ZIPALIGN" -f -p 4 "$OUT/unsigned.apk" "$OUT/aligned.apk"

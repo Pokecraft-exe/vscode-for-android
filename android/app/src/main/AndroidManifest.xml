@@ -5,9 +5,14 @@
 	<uses-permission android:name="android.permission.INTERNET" />
 	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 	<uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+	<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 	<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-	<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
-	<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
+	<!-- Folders of the device in ~/storage (Android 11+: "All files access") -->
+	<uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+	<uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
+		android:maxSdkVersion="32" />
+	<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+		android:maxSdkVersion="29" />
 	<uses-permission android:name="android.permission.VIBRATE" />
 
 	<!-- Made for tablets, but also works on phones and Chromebooks -->
@@ -62,7 +67,12 @@
 		<service
 			android:name=".ServerService"
 			android:exported="false"
-			android:stopWithTask="false" />
+			android:foregroundServiceType="specialUse"
+			android:stopWithTask="false">
+			<property
+				android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+				android:value="Runs the user-started VS Code server (Node.js) of the code editor on the device" />
+		</service>
 
 	</application>
 </manifest>

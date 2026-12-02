@@ -67,15 +67,32 @@ public final class VsDroid {
 		return new File(filesDir(context), ".vsdroid-token");
 	}
 
+	/** An executable shipped in the APK as a native library (see scripts/make-bootstrap.mjs). */
+	public static File nativeExecutable(Context context, String libName) {
+		return new File(context.getApplicationInfo().nativeLibraryDir, libName);
+	}
+
 	/**
-	 * The app only works when its files are in /data/data/&lt;applicationId&gt;/files,
-	 * which is not the case for secondary users and work profiles (/data/user/N/...).
+	 * The app only works when its files are in /data/data/&lt;applicationId&gt;/files (the
+	 * path compiled into the bundled programs), which is not the case for secondary users
+	 * and work profiles (/data/user/N/...). Checked with a file written through one path
+	 * and read through the other: resolving the paths can be refused by Android.
 	 */
 	public static boolean isSupportedLocation(Context context) {
+		File expected = filesDir(context);
+		if (expected.getAbsolutePath().equals(context.getFilesDir().getAbsolutePath())) {
+			return true;
+		}
+		File probe = new File(context.getFilesDir(), ".vsdroid-location-" + android.os.Process.myPid());
 		try {
-			return context.getFilesDir().getCanonicalPath().equals(filesDir(context).getCanonicalPath());
+			if (!probe.exists() && !probe.createNewFile()) {
+				return false;
+			}
+			return new File(expected, probe.getName()).exists();
 		} catch (Exception e) {
 			return false;
+		} finally {
+			probe.delete();
 		}
 	}
 
@@ -116,7 +133,10 @@ public final class VsDroid {
 		env.put("TERMUX__ROOTFS", files);
 		env.put("TERMUX__HOME", home);
 		env.put("TERMUX_APP__PACKAGE_NAME", context.getPackageName());
-		env.put("TERMUX_APP__DATA_DIR", "/data/data/" + context.getPackageName());
+		// termux-exec runs the programs of these directories with the system linker
+		// (/system/bin/linker64 <program>) on Android 10+, which forbids executing them
+		env.put("TERMUX_APP__DATA_DIR", context.getApplicationInfo().dataDir);
+		env.put("TERMUX_APP__LEGACY_DATA_DIR", "/data/data/" + context.getPackageName());
 		File termuxExec = firstExisting(
 			new File(prefix, "lib/libtermux-exec-ld-preload.so"),
 			new File(prefix, "lib/libtermux-exec.so"));

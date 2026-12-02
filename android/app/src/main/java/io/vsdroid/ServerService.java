@@ -12,6 +12,7 @@ import android.app.PendingIntent;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -93,7 +94,11 @@ public final class ServerService extends Service {
 			stopSelf();
 			return START_NOT_STICKY;
 		}
-		startForeground(NOTIFICATION_ID, buildNotification());
+		if (Build.VERSION.SDK_INT >= 34) {
+			startForeground(NOTIFICATION_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+		} else {
+			startForeground(NOTIFICATION_ID, buildNotification());
+		}
 		if (process == null && state != State.STARTING) {
 			new Thread(this::run, "vscode-server").start();
 		}
@@ -123,7 +128,8 @@ public final class ServerService extends Service {
 			File server = VsDroid.serverDir(this);
 
 			List<String> command = new ArrayList<>();
-			command.add(new File(prefix, "bin/node").getAbsolutePath());
+			// From the APK: Android 10+ forbids executing the files of the data directory
+			command.add(VsDroid.nativeExecutable(this, "libnode.so").getAbsolutePath());
 			command.add(new File(server, "out/server-main.js").getAbsolutePath());
 			command.add("--host");
 			command.add("127.0.0.1");

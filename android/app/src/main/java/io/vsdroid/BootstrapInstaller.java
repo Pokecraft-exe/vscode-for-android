@@ -81,6 +81,7 @@ public final class BootstrapInstaller {
 			long total = assetLength(context);
 			List<String> symlinks = new ArrayList<>();
 			List<String> executables = new ArrayList<>();
+			List<String> nativeExecutables = new ArrayList<>();
 			byte[] buffer = new byte[256 * 1024];
 
 			try (CountingInputStream counting = new CountingInputStream(context.getAssets().open(ASSET));
@@ -94,6 +95,8 @@ public final class BootstrapInstaller {
 							symlinks = lines(zip);
 						} else if (name.equals(".vsdroid/executables.txt")) {
 							executables = lines(zip);
+						} else if (name.equals(".vsdroid/native-executables.txt")) {
+							nativeExecutables = lines(zip);
 						}
 						continue;
 					}
@@ -155,6 +158,11 @@ public final class BootstrapInstaller {
 			if (!staging.renameTo(prefix)) {
 				throw new IOException("Could not move " + staging + " to " + prefix);
 			}
+			try (OutputStream out = new FileOutputStream(nativeExecutablesFile(context))) {
+				for (String line : nativeExecutables) {
+					out.write((line + "\n").getBytes(StandardCharsets.UTF_8));
+				}
+			}
 			try (OutputStream out = new FileOutputStream(versionFile(context))) {
 				out.write(bundledVersion(context).getBytes(StandardCharsets.UTF_8));
 			}
@@ -162,8 +170,53 @@ public final class BootstrapInstaller {
 		}
 
 		mkdirs(VsDroid.tmpDir(context));
+		// Every launch: the directory of the native libraries changes when the app is updated
+		writeNativeLaunchers(context);
 		setupHome(context, home);
 		progress.onProgress(100);
+	}
+
+	private static File nativeExecutablesFile(Context context) {
+		return new File(VsDroid.filesDir(context), ".vsdroid-native-executables");
+	}
+
+	/**
+	 * Android 10+ forbids executing the files of the app's data directory, so Node.js and
+	 * ripgrep are shipped in the APK as native libraries (see scripts/make-bootstrap.mjs).
+	 * At their path in the prefix goes a script that runs them: scripts are run by the
+	 * system shell (through termux-exec in the processes of the prefix).
+	 */
+	private static void writeNativeLaunchers(Context context) throws IOException {
+		File list = nativeExecutablesFile(context);
+		if (!list.exists()) {
+			return;
+		}
+		List<String> entries;
+		try (InputStream in = new java.io.FileInputStream(list)) {
+			entries = lines(in);
+		}
+		File staging = VsDroid.prefix(context);
+		for (String line : entries) {
+			int tab = line.indexOf('\t');
+			if (tab <= 0) {
+				continue;
+			}
+			File launcher = resolve(staging, line.substring(0, tab));
+			if (launcher == null) {
+				continue;
+			}
+			File executable = VsDroid.nativeExecutable(context, line.substring(tab + 1));
+			String script = "#!/system/bin/sh\nexec \"" + executable.getAbsolutePath() + "\" \"$@\"\n";
+			mkdirs(launcher.getParentFile());
+			try (OutputStream out = new FileOutputStream(launcher)) {
+				out.write(script.getBytes(StandardCharsets.UTF_8));
+			}
+			try {
+				Os.chmod(launcher.getAbsolutePath(), 0700);
+			} catch (Exception e) {
+				Log.w(TAG, "Could not chmod " + launcher, e);
+			}
+		}
 	}
 
 	/** First-launch content of $HOME. Existing files are never overwritten. */

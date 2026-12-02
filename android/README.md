@@ -188,9 +188,14 @@ VSDROID_EXTRA_PACKAGES="python clang make golang rust" ./android/build.sh prefix
 
 ## Détails techniques
 
-- **Pourquoi `targetSdk 28` ?** Depuis Android 10, une application ciblant l'API 29+ ne peut plus
-  exécuter de fichiers de son répertoire de données (Node.js, bash, git…). Comme Termux,
-  l'application cible donc l'API 28 ; elle s'installe hors Google Play (APK, F-Droid…).
+- **Exécution des programmes (`targetSdk 34`)** : depuis Android 10, une application récente ne
+  peut plus exécuter les fichiers de son répertoire de données. Node.js (le serveur, qui se relance
+  avec `process.execPath`) et ripgrep (binaire statique) sont donc livrés dans l'APK comme
+  bibliothèques natives (`lib/<abi>/libnode.so`, `librg.so`), qu'Android autorise à exécuter ; à leur
+  place dans le préfixe, l'application écrit un petit script qui les lance. Les autres programmes
+  (bash, git, ssh…) sont lancés par [termux-exec](https://github.com/termux/termux-exec-package)
+  via l'éditeur de liens du système (`/system/bin/linker64 <programme>`). Cibler une version récente
+  d'Android évite le blocage de Play Protect (« Appli non sécurisée bloquée »).
 - **Pourquoi `io.vsdroid` ?** Les paquets Termux contiennent le chemin
   `/data/data/com.termux/files/usr` compilé en dur. L'identifiant d'application a exactement la
   même longueur que `com.termux`, ce qui permet de remplacer ce chemin *sur place* dans tous les

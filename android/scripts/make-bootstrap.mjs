@@ -12,8 +12,16 @@
 //   .vsdroid/symlinks.txt            "<link path>\t<target>" (zip has no symlinks)
 //   .vsdroid/executables.txt         files to make executable
 //   .vsdroid/version.txt             identifies the bootstrap (reinstalled when it changes)
+//   .vsdroid/native-executables.txt  "<path>\t<lib name>": executables shipped in the APK
+//
+// Apps that target Android 10+ can't execute files of their data directory, only the
+// native libraries of their APK (extracted to nativeLibraryDir). The executables given
+// with --native are therefore not in the archive: they are written to --jni-dir as
+// lib<name>.so files for the APK, and the app puts a launcher script at their path.
+// The other programs of the prefix run through termux-exec (system linker exec).
 //
 // Usage: node make-bootstrap.mjs --prefix <dir> --server <dir> --out <file.zip>
+//        [--native "usr/bin/node=libnode.so ..."] [--jni-dir <dir>]
 
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
@@ -182,9 +190,35 @@ function isExecutable(file, stat, zipPath) {
 
 function main() {
 	const args = parseArgs(process.argv.slice(2));
+	const hash = createHash('sha256');
 	const prefix = path.resolve(args.prefix);
 	const server = path.resolve(args.server);
 	const out = path.resolve(args.out);
+
+	const natives = new Map((args.native ?? '').split(/\s+/).filter(Boolean).map(entry => {
+		const [zipPath, lib] = entry.split('=');
+		if (!/^lib[\w.+-]+\.so$/.test(lib ?? '')) {
+			throw new Error(`Invalid --native entry ${entry}: expected <path>=lib<name>.so`);
+		}
+		return [zipPath, lib];
+	}));
+	const jniDir = args['jni-dir'] ? path.resolve(args['jni-dir']) : undefined;
+	if (natives.size && !jniDir) {
+		throw new Error('--native needs --jni-dir');
+	}
+	if (jniDir) {
+		fs.rmSync(jniDir, { recursive: true, force: true });
+		fs.mkdirSync(jniDir, { recursive: true });
+	}
+	const nativeEntries = [];
+	const addNative = (zipPath, file) => {
+		const lib = natives.get(zipPath);
+		fs.copyFileSync(file, path.join(jniDir, lib));
+		fs.chmodSync(path.join(jniDir, lib), 0o755);
+		hash.update(`N${zipPath}\0${lib}\0`).update(fs.readFileSync(file));
+		nativeEntries.push(`${zipPath}\t${lib}`);
+		natives.delete(zipPath);
+	};
 
 	const sources = [
 		{ dir: prefix, zipBase: 'usr' },
@@ -196,7 +230,6 @@ function main() {
 	const zip = new ZipWriter(tmpOut);
 	const symlinks = [];
 	const executables = [];
-	const hash = createHash('sha256');
 	let files = 0;
 
 	const visit = (dir, zipDir) => {
@@ -204,7 +237,9 @@ function main() {
 		for (const entry of fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
 			const full = path.join(dir, entry.name);
 			const zipPath = `${zipDir}/${entry.name}`;
-			if (entry.isSymbolicLink()) {
+			if (natives.has(zipPath) && (entry.isFile() || entry.isSymbolicLink())) {
+				addNative(zipPath, fs.realpathSync(full));
+			} else if (entry.isSymbolicLink()) {
 				const target = fs.readlinkSync(full);
 				symlinks.push(`${zipPath}\t${target}`);
 				hash.update(`L${zipPath}\0${target}\0`);
@@ -236,16 +271,21 @@ function main() {
 		visit(dir, zipBase);
 	}
 
+	if (natives.size) {
+		throw new Error(`Native executables not found: ${[...natives.keys()].join(', ')}`);
+	}
+
 	const version = `${new Date().toISOString().replace(/[:.]/g, '-')}-${hash.digest('hex').slice(0, 16)}`;
 	zip.add('.vsdroid', Buffer.alloc(0), { directory: true });
 	zip.add('.vsdroid/symlinks.txt', Buffer.from(symlinks.join('\n') + '\n'));
 	zip.add('.vsdroid/executables.txt', Buffer.from(executables.join('\n') + '\n'));
+	zip.add('.vsdroid/native-executables.txt', Buffer.from(nativeEntries.join('\n') + '\n'));
 	zip.add('.vsdroid/version.txt', Buffer.from(version + '\n'));
 	zip.close();
 	fs.renameSync(tmpOut, out);
 	fs.writeFileSync(`${out}.version`, version + '\n');
 
-	console.log(`[bootstrap] ${out}: ${files} files, ${symlinks.length} symlinks, ${(fs.statSync(out).size / 1024 / 1024).toFixed(1)} MB (version ${version})`);
+	console.log(`[bootstrap] ${out}: ${files} files, ${symlinks.length} symlinks, ${nativeEntries.length} native executables, ${(fs.statSync(out).size / 1024 / 1024).toFixed(1)} MB (version ${version})`);
 }
 
 main();

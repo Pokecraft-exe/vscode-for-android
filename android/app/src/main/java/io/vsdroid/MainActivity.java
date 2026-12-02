@@ -67,6 +67,7 @@ public final class MainActivity extends Activity implements ServerService.Listen
 	private static final String TAG = "VsDroid";
 	private static final int REQUEST_FILE_CHOOSER = 1;
 	private static final int REQUEST_STORAGE = 2;
+	private static final int REQUEST_NOTIFICATIONS = 3;
 
 	private VsWebView webView;
 	private ExtraKeysView extraKeys;
@@ -576,15 +577,40 @@ public final class MainActivity extends Activity implements ServerService.Listen
 
 	// --- Permissions and activity results -------------------------------------------------
 
+	/**
+	 * Asks once for the notifications (Android 13+: the notification of the server) and
+	 * for the access to the shared storage (~/storage): "All files access" on Android 11+.
+	 */
 	private void requestStoragePermission() {
-		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
-			&& checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
-			&& !getPreferences(MODE_PRIVATE).getBoolean("storageAsked", false)) {
-			getPreferences(MODE_PRIVATE).edit().putBoolean("storageAsked", true).apply();
+		android.content.SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+		if (Build.VERSION.SDK_INT >= 33
+			&& checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+			&& !prefs.getBoolean("notificationsAsked", false)) {
+			prefs.edit().putBoolean("notificationsAsked", true).apply();
+			requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, REQUEST_NOTIFICATIONS);
+		}
+		if (prefs.getBoolean("storageAsked", false)) {
+			return;
+		}
+		if (Build.VERSION.SDK_INT >= 30) {
+			if (!Environment.isExternalStorageManager()) {
+				prefs.edit().putBoolean("storageAsked", true).apply();
+				Toast.makeText(this, R.string.storage_permission, Toast.LENGTH_LONG).show();
+				try {
+					startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+						Uri.parse("package:" + getPackageName())));
+				} catch (ActivityNotFoundException e) {
+					Log.w(TAG, "No settings screen for the all files access", e);
+				}
+			}
+		} else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+			&& checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+			prefs.edit().putBoolean("storageAsked", true).apply();
 			Toast.makeText(this, R.string.storage_permission, Toast.LENGTH_LONG).show();
 			requestPermissions(new String[] { Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE }, REQUEST_STORAGE);
 		}
 	}
+
 
 	@Override
 	protected void onActivityResult(int requestCode, int resultCode, Intent data) {
