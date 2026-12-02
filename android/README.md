@@ -81,6 +81,13 @@ créée par l'application.
   `allow-external-apps`. Ensuite, l'application démarre elle-même le serveur SSH de Termux à chaque
   lancement (autorisation « Exécuter des commandes dans Termux » à accepter).
 - Si Termux n'est pas joignable, le terminal utilise le bash local de VS Code (profil « bash »).
+- **Git** : VS Code utilise le git de Termux (`pkg install git`, fait par la commande de configuration)
+  pour les dépôts de `VSWorkspaces`, à travers une connexion SSH partagée (quelques dizaines de ms par
+  appel) ; ailleurs, ou si Termux n'est pas joignable, le git inclus dans l'application. C'est un
+  script de l'APK (`lib/<abi>/libtermuxgit.so`, voir [`runtime/termux-git.sh`](runtime/termux-git.sh)),
+  réglé dans `git.path` à chaque lancement.
+- Les programmes inclus (bash, git, ssh…) sont lancés avec `/system/bin/linker64`, qu'Android autorise
+  toujours, au lieu d'être exécutés directement (interdit depuis Android 10).
 
 Limites du stockage partagé d'Android (FUSE) : ni liens symboliques ni droits d'exécution. Lancez les
 scripts avec leur interpréteur (`bash ./build.sh`), installez les dépendances npm avec

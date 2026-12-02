@@ -238,22 +238,7 @@ public final class BootstrapInstaller {
 			"[init]\n\tdefaultBranch = main\n[core]\n\tfileMode = false\n\tsymlinks = false\n");
 		writeIfMissing(new File(home, ".npmrc"), "prefix=" + new File(home, ".npm-global").getAbsolutePath() + "\n");
 
-		// Defaults of the remote (machine) settings, adapted to tablets
-		File machineSettings = new File(VsDroid.serverDataDir(context), "data/Machine/settings.json");
-		String bash = new File(VsDroid.prefix(context), "bin/bash").getAbsolutePath();
-		writeIfMissing(machineSettings, "{\n"
-			+ "\t\"terminal.integrated.defaultProfile.linux\": \"Termux\",\n"
-			+ "\t\"terminal.integrated.profiles.linux\": {\n"
-			+ "\t\t\"Termux\": { \"path\": \"" + new File(VsDroid.prefix(context), "bin/termux-shell").getAbsolutePath() + "\", \"icon\": \"terminal-linux\" },\n"
-			+ "\t\t\"bash\": { \"path\": \"" + bash + "\", \"args\": [\"-l\"], \"icon\": \"terminal-bash\" },\n"
-			+ "\t\t\"sh\": { \"path\": \"/system/bin/sh\", \"icon\": \"terminal\" }\n"
-			+ "\t},\n"
-			+ "\t\"terminal.integrated.fontSize\": 15,\n"
-			+ "\t\"editor.fontSize\": 15,\n"
-			+ "\t\"editor.lineHeight\": 1.5,\n"
-			+ "\t\"git.path\": \"" + new File(VsDroid.prefix(context), "bin/git").getAbsolutePath() + "\",\n"
-			+ "\t\"files.watcherExclude\": { \"**/node_modules/**\": true, \"**/.git/objects/**\": true }\n"
-			+ "}\n");
+		updateMachineSettings(context);
 
 		// ~/.vsworkspaces -> the workspaces in the shared storage (the same link exists in Termux)
 		File workspaces = new File(home, ".vsworkspaces");
@@ -274,6 +259,73 @@ public final class BootstrapInstaller {
 			} catch (Exception e) {
 				Log.w(TAG, "Could not link ~/storage", e);
 			}
+		}
+	}
+
+	/**
+	 * The remote (machine) settings of VS Code. On each launch, the app sets the ones that
+	 * depend on its installation (the directory of the native libraries changes with each
+	 * update); the defaults for tablets are only added when missing.
+	 *
+	 * Android 10+ forbids executing the files of the app's data directory: the terminal
+	 * profiles run the system shell or the system linker, and git is a script of the APK
+	 * (lib/<abi>/libtermuxgit.so, see android/runtime/termux-git.sh).
+	 */
+	private static void updateMachineSettings(Context context) throws IOException {
+		File file = new File(VsDroid.serverDataDir(context), "data/Machine/settings.json");
+		org.json.JSONObject settings;
+		try {
+			settings = file.exists() ? new org.json.JSONObject(readFile(file)) : new org.json.JSONObject();
+		} catch (org.json.JSONException e) {
+			// Edited by hand (with comments...): leave it alone
+			Log.w(TAG, "Not updating " + file + ": " + e.getMessage());
+			return;
+		}
+		String prefix = VsDroid.prefix(context).getAbsolutePath();
+		try {
+			org.json.JSONObject profiles = settings.optJSONObject("terminal.integrated.profiles.linux");
+			if (profiles == null) {
+				profiles = new org.json.JSONObject();
+			}
+			profiles.put("Termux", new org.json.JSONObject()
+				.put("path", "/system/bin/sh")
+				.put("args", new org.json.JSONArray().put(prefix + "/bin/termux-shell"))
+				.put("icon", "terminal-linux"));
+			profiles.put("bash", new org.json.JSONObject()
+				.put("path", "/system/bin/linker64")
+				.put("args", new org.json.JSONArray().put(prefix + "/bin/bash").put("-l"))
+				.put("icon", "terminal-bash"));
+			profiles.put("sh", new org.json.JSONObject().put("path", "/system/bin/sh").put("icon", "terminal"));
+			settings.put("terminal.integrated.profiles.linux", profiles);
+			settings.put("git.path", VsDroid.nativeExecutable(context, "libtermuxgit.so").getAbsolutePath());
+
+			putIfMissing(settings, "terminal.integrated.defaultProfile.linux", "Termux");
+			putIfMissing(settings, "terminal.integrated.fontSize", 15);
+			putIfMissing(settings, "editor.fontSize", 15);
+			putIfMissing(settings, "editor.lineHeight", 1.5);
+			putIfMissing(settings, "files.watcherExclude", new org.json.JSONObject()
+				.put("**/node_modules/**", true).put("**/.git/objects/**", true));
+		} catch (org.json.JSONException e) {
+			throw new IOException(e);
+		}
+		File dir = file.getParentFile();
+		if (dir != null && !dir.isDirectory() && !dir.mkdirs()) {
+			throw new IOException("Could not create " + dir);
+		}
+		try (OutputStream out = new FileOutputStream(file)) {
+			String json;
+			try {
+				json = settings.toString(1).replace("\\/", "/");
+			} catch (org.json.JSONException e) {
+				throw new IOException(e);
+			}
+			out.write((json + "\n").getBytes(StandardCharsets.UTF_8));
+		}
+	}
+
+	private static void putIfMissing(org.json.JSONObject object, String key, Object value) throws org.json.JSONException {
+		if (!object.has(key)) {
+			object.put(key, value);
 		}
 	}
 

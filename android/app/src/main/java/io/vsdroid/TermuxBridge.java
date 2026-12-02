@@ -140,6 +140,8 @@ final class TermuxBridge {
 			+ " || echo '" + publicKey + "' >> ~/.ssh/authorized_keys)"
 			+ " && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys"
 			+ " && (command -v sshd >/dev/null || pkg install -y openssh)"
+			// The git of VS Code is the one of Termux (see android/runtime/termux-git.sh)
+			+ " && (command -v git >/dev/null || pkg install -y git)"
 			+ " && termux-reload-settings"
 			// Access to the shared storage, where the workspaces of VS Code are
 			+ " && ([ -d ~/storage ] || termux-setup-storage; true)"
@@ -180,6 +182,7 @@ final class TermuxBridge {
 		String script = "mkdir -p ~/.ssh"
 			+ "; grep -qF '" + publicKey + "' ~/.ssh/authorized_keys 2>/dev/null || echo '" + publicKey + "' >> ~/.ssh/authorized_keys"
 			+ "; command -v sshd >/dev/null || pkg install -y openssh"
+			+ "; command -v git >/dev/null || pkg install -y git"
 			+ "; " + workspacesLinkCommand()
 			+ "; pgrep -x sshd >/dev/null || sshd -o ListenAddress=127.0.0.1 -p " + SSH_PORT;
 		Intent intent = new Intent()
@@ -252,10 +255,14 @@ final class TermuxBridge {
 		String appWorkspaces = home + "/.vsworkspaces";
 		return "#!/system/bin/sh\n"
 			+ "# Terminal of VS Code in Termux (written by the app, see TermuxBridge.java)\n"
+			// The programs of the app's data directory run with the system linker: Android 10+
+			// forbids executing them directly
+			+ "LINKER=/system/bin/linker64\n"
+			+ "SSH=\"" + prefix + "/bin/ssh\"\n"
 			+ "KEY=\"$HOME/.ssh/termux_rsa\"\n"
 			+ "set -- -i \"$KEY\" -p " + SSH_PORT + " -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
 			+ " -o UserKnownHostsFile=\"$HOME/.ssh/termux_known_hosts\" -o LogLevel=ERROR -o ServerAliveInterval=30\n"
-			+ "if [ -f \"$KEY\" ] && ssh \"$@\" -o BatchMode=yes -o ConnectTimeout=3 127.0.0.1 true 2>/dev/null; then\n"
+			+ "if [ -f \"$KEY\" ] && \"$LINKER\" \"$SSH\" \"$@\" -o BatchMode=yes -o ConnectTimeout=3 127.0.0.1 true 2>/dev/null; then\n"
 			// The same folder in Termux: ~/.vsworkspaces/<project> for the workspaces
 			+ "\tcase \"$PWD\" in\n"
 			+ "\t\t" + shared + "|" + shared + "/*) DIR=\"\\$HOME/.vsworkspaces${PWD#" + shared + "}\" ;;\n"
@@ -264,10 +271,10 @@ final class TermuxBridge {
 			+ "\t\t/storage/*|/sdcard/*) DIR=\"$PWD\" ;;\n"
 			+ "\t\t*) DIR=\"\\$HOME/.vsworkspaces\" ;;\n"
 			+ "\tesac\n"
-			+ "\texec ssh \"$@\" -t 127.0.0.1 \"cd \\\"$DIR\\\" 2>/dev/null; exec \\$SHELL -l\"\n"
+			+ "\texec \"$LINKER\" \"$SSH\" \"$@\" -t 127.0.0.1 \"cd \\\"$DIR\\\" 2>/dev/null; exec \\$SHELL -l\"\n"
 			+ "fi\n"
 			+ "echo \"" + fallback.replace("\"", "'") + "\"\n"
-			+ "exec \"" + prefix + "/bin/bash" + "\" -l\n";
+			+ "exec \"$LINKER\" \"" + prefix + "/bin/bash" + "\" -l\n";
 	}
 
 	static void writeShellScript(Context context) throws IOException {

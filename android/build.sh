@@ -434,6 +434,10 @@ step_bootstrap() {
 		--out "$BOOTSTRAP_ZIP" \
 		--jni-dir "$BUILD_DIR/jniLibs-$ARCH/$ABI" \
 		--native "usr/bin/node=libnode.so $rg=librg.so"
+	# The git of VS Code (a script, executable from the APK: see android/runtime/termux-git.sh)
+	sed "s|@@FILES@@|/data/data/$APP_ID/files|" "$SCRIPT_DIR/runtime/termux-git.sh" \
+		> "$BUILD_DIR/jniLibs-$ARCH/$ABI/libtermuxgit.so"
+	chmod 755 "$BUILD_DIR/jniLibs-$ARCH/$ABI/libtermuxgit.so"
 }
 
 # --- apk ---------------------------------------------------------------------------------

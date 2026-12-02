@@ -66,7 +66,7 @@ $(STAMPS)/server-bundle-$(VARIANT): $(STAMPS)/server-extensions
 $(STAMPS)/server-package-$(VARIANT): $(STAMPS)/server-bundle-$(VARIANT) product.android.json
 	$(call step,server-package)
 
-$(STAMPS)/bootstrap-$(VARIANT): $(STAMPS)/server-package-$(VARIANT) scripts/make-bootstrap.mjs
+$(STAMPS)/bootstrap-$(VARIANT): $(STAMPS)/server-package-$(VARIANT) scripts/make-bootstrap.mjs runtime/termux-git.sh
 	$(call step,bootstrap)
 
 $(STAMPS)/apk-$(VARIANT): $(STAMPS)/bootstrap-$(VARIANT) $(shell find app/src -type f) scripts/build-apk.sh
