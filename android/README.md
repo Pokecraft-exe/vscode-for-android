@@ -136,6 +136,11 @@ Android interdit les liens durs dans les données des applications : dans Termux
 pnpm à copier les paquets (`package-import-method=copy`) au lieu de les lier, ce qui prend plus
 de place et de temps.
 
+L'étape `server` télécharge les extensions intégrées (js-debug…) via l'API GitHub, limitée à
+60 requêtes par heure sans authentification. En cas d'erreur `403 (you may be rate limited)`,
+attendez ou fournissez un jeton (sans aucune permission particulière) :
+`GITHUB_TOKEN=<jeton> ./android/build.sh server bootstrap apk`.
+
 ### Signature
 
 Sans configuration, l'APK *release* est signé avec la clé de débogage. Pour votre propre clé,

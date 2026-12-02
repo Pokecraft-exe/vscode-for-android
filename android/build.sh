@@ -34,6 +34,9 @@
 #   ANDROID_NDK_HOME          Android NDK (PC only; default: the NDK installed by the "sdk" step)
 #   VSDROID_EXTRA_PACKAGES    More Termux packages for the prefix (e.g. "python clang make")
 #   ACCEPT_ANDROID_SDK_LICENSE=1  Accepts the Android SDK license without asking
+#   GITHUB_TOKEN              GitHub token for the 'server' step, which downloads the built-in
+#                             extensions (js-debug...) with the GitHub API (60 requests/hour
+#                             without a token)
 #
 # In Termux, the missing tools are installed with pkg automatically.
 
