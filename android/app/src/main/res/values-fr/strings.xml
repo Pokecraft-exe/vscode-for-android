@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="installing">Installation de VS Code (premier lancement)…</string>
+	<string name="installing_progress">Installation de VS Code… %1$d %%</string>
+	<string name="starting_server">Démarrage du serveur VS Code…</string>
+	<string name="server_stopped">Le serveur VS Code s\'est arrêté (code de sortie %1$d).</string>
+	<string name="server_failed">Le serveur VS Code n\'a pas pu démarrer.</string>
+	<string name="install_failed">L\'installation a échoué : %1$s</string>
+	<string name="retry">Réessayer</string>
+	<string name="show_logs">Journaux</string>
+	<string name="unsupported_user">VS Code doit être installé pour l\'utilisateur principal de l\'appareil (les fichiers de l\'application doivent être dans %1$s).</string>
+	<string name="notification_channel">Serveur VS Code</string>
+	<string name="notification_title">VS Code est en cours d\'exécution</string>
+	<string name="notification_text">Le serveur tourne sur cet appareil. Touchez pour ouvrir.</string>
+	<string name="notification_stop">Arrêter</string>
+	<string name="press_back_again">Appuyez à nouveau sur retour pour quitter VS Code</string>
+	<string name="download_saved">Enregistré dans Téléchargements : %1$s</string>
+	<string name="download_failed">Échec du téléchargement : %1$s</string>
+	<string name="storage_permission">Autorisez l\'accès au stockage pour ouvrir les dossiers de l\'appareil (~/storage).</string>
+</resources>

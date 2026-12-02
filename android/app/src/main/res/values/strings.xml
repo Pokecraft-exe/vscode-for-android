@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<string name="app_name">VS Code</string>
+	<string name="installing">Installing VS Code (first launch)…</string>
+	<string name="installing_progress">Installing VS Code… %1$d%%</string>
+	<string name="starting_server">Starting the VS Code server…</string>
+	<string name="server_stopped">The VS Code server stopped (exit code %1$d).</string>
+	<string name="server_failed">The VS Code server could not be started.</string>
+	<string name="install_failed">The installation failed: %1$s</string>
+	<string name="retry">Retry</string>
+	<string name="show_logs">Logs</string>
+	<string name="unsupported_user">VS Code must be installed for the main user of the device (the files of the app must be in %1$s).</string>
+	<string name="notification_channel">VS Code server</string>
+	<string name="notification_title">VS Code is running</string>
+	<string name="notification_text">The server runs on this device. Tap to open.</string>
+	<string name="notification_stop">Stop</string>
+	<string name="press_back_again">Press back again to leave VS Code</string>
+	<string name="download_saved">Saved in Downloads: %1$s</string>
+	<string name="download_failed">Download failed: %1$s</string>
+	<string name="storage_permission">Allow access to the storage to open the folders of the device (~/storage).</string>
+</resources>

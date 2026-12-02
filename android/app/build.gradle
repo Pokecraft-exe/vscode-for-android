@@ -1,0 +1,108 @@
+plugins {
+	id 'com.android.application'
+}
+
+def vsdroid = new Properties()
+file('../vsdroid.properties').withInputStream { vsdroid.load(it) }
+
+def appId = vsdroid.getProperty('applicationId')
+if (appId.length() != 'com.termux'.length()) {
+	// The bundled Termux packages are relocated in place: see scripts/fetch-termux-packages.mjs
+	throw new GradleException("applicationId '${appId}' must have exactly ${'com.termux'.length()} characters (like 'com.termux')")
+}
+
+def arch = (project.findProperty('vsdroid.arch') ?: 'arm64').toString()
+def abi = arch == 'x64' ? 'x86_64' : 'arm64-v8a'
+def bootstrap = file((project.findProperty('vsdroid.bootstrap') ?: "${rootDir}/../.build/android/bootstrap-${arch}.zip").toString())
+def vscodeVersion = new groovy.json.JsonSlurper().parse(file("${rootDir}/../package.json")).version
+def versionParts = vscodeVersion.tokenize('.-').take(3).collect { it.isInteger() ? it.toInteger() : 0 }
+
+def keystorePropertiesFile = file('../keystore.properties')
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) {
+	keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+
+android {
+	namespace 'io.vsdroid'
+	compileSdk 35
+
+	defaultConfig {
+		applicationId appId
+		minSdk vsdroid.getProperty('minSdk').toInteger()
+		// Like Termux: apps that target API 29+ can't execute files of their data
+		// directory (Node.js, bash, git...). The app is installed outside of Google Play.
+		//noinspection ExpiredTargetSdkVersion
+		targetSdk 28
+		versionCode versionParts[0] * 1000000 + versionParts[1] * 1000 + versionParts[2]
+		versionName "${vscodeVersion}-${arch}"
+		buildConfigField 'String', 'VSCODE_ARCH', "\"${arch}\""
+		buildConfigField 'String', 'VSCODE_ABI', "\"${abi}\""
+	}
+
+	signingConfigs {
+		if (keystorePropertiesFile.exists()) {
+			release {
+				storeFile file(keystoreProperties['storeFile'])
+				storePassword keystoreProperties['storePassword']
+				keyAlias keystoreProperties['keyAlias']
+				keyPassword keystoreProperties['keyPassword']
+			}
+		}
+	}
+
+	buildTypes {
+		release {
+			minifyEnabled false
+			// Without android/keystore.properties the release APK is signed with the debug key
+			signingConfig keystorePropertiesFile.exists() ? signingConfigs.release : signingConfigs.debug
+		}
+	}
+
+	buildFeatures {
+		buildConfig true
+	}
+
+	compileOptions {
+		sourceCompatibility JavaVersion.VERSION_17
+		targetCompatibility JavaVersion.VERSION_17
+	}
+
+	androidResources {
+		// bootstrap.zip is already compressed, and must be readable with openFd()
+		noCompress += ['zip']
+	}
+
+	sourceSets {
+		main {
+			assets.srcDirs += ["${buildDir}/generated/vsdroid/assets"]
+		}
+	}
+
+	lint {
+		checkReleaseBuilds false
+		abortOnError false
+		disable 'ExpiredTargetSdkVersion', 'OldTargetApi'
+	}
+}
+
+def copyBootstrap = tasks.register('copyBootstrap', Copy) {
+	inputs.file(bootstrap)
+	from(bootstrap) { rename { 'bootstrap.zip' } }
+	from(file("${bootstrap}.version")) { rename { 'bootstrap.version' } }
+	into "${buildDir}/generated/vsdroid/assets"
+	doFirst {
+		if (!bootstrap.exists()) {
+			throw new GradleException("${bootstrap} not found: run ./android/build.sh --arch ${arch} prefix modules server bootstrap")
+		}
+	}
+}
+
+tasks.named('preBuild') {
+	dependsOn copyBootstrap
+}
+
+dependencies {
+	implementation 'androidx.core:core:1.13.1'
+	implementation 'androidx.webkit:webkit:1.12.1'
+}

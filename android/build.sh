@@ -1,0 +1,395 @@
+#!/usr/bin/env bash
+#---------------------------------------------------------------------------------------------
+#  Copyright (c) Microsoft Corporation. All rights reserved.
+#  Licensed under the MIT License. See License.txt in the project root for license information.
+#---------------------------------------------------------------------------------------------
+#
+# Builds the VS Code Android app (APK for tablets).
+#
+# Works on a PC (Linux, macOS, WSL2) and on Android in Termux. See android/README.md.
+#
+#   ./android/build.sh [options] <step>...
+#
+# Steps (in order; "all" runs them all):
+#   sdk        Installs the Android SDK (and the NDK on a PC) in $ANDROID_HOME
+#   deps       Installs the dependencies of the repository (pnpm install)
+#   prefix     Downloads Node.js, bash, git... (Termux packages) for the app's prefix
+#   modules    Builds the native modules of the server (node-pty, spdlog...) for Android
+#   server     Builds the VS Code server with the web client (reh-web) for Android
+#   bootstrap  Packs the prefix and the server into the archive that the app installs
+#   apk        Builds the APK with Gradle
+#   all        sdk deps prefix modules server bootstrap apk
+#
+# Options:
+#   --arch <arm64|x64>   Target architecture (default: arm64, or the device's in Termux)
+#   --debug              Builds a debug APK (default: release, signed with the debug key
+#                        unless android/keystore.properties exists)
+#   --no-minify          Builds a non-minified server (faster, bigger)
+#
+# Environment:
+#   ANDROID_HOME              Android SDK (default: ~/Android/Sdk, or ~/android-sdk in Termux)
+#   ANDROID_NDK_HOME          Android NDK (PC only; default: the NDK installed by the "sdk" step)
+#   VSDROID_EXTRA_PACKAGES    More Termux packages for the prefix (e.g. "python clang make")
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+BUILD_DIR="$ROOT/.build/android"
+
+log() { printf '\033[1;34m[vsdroid]\033[0m %s\n' "$*"; }
+warn() { printf '\033[1;33m[vsdroid] WARNING:\033[0m %s\n' "$*" >&2; }
+die() { printf '\033[1;31m[vsdroid] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
+
+prop() { grep -E "^$1=" "$SCRIPT_DIR/vsdroid.properties" | head -n1 | cut -d= -f2-; }
+
+# --- Environment detection ---------------------------------------------------------------
+
+IS_TERMUX=0
+if [ -n "${TERMUX_VERSION:-}" ] || { [ "$(uname -o 2>/dev/null || true)" = "Android" ] && [ -n "${PREFIX:-}" ]; }; then
+	IS_TERMUX=1
+fi
+
+case "$(uname -m)" in
+	aarch64|arm64) HOST_ARCH=arm64 ;;
+	x86_64|amd64) HOST_ARCH=x64 ;;
+	*) HOST_ARCH="$(uname -m)" ;;
+esac
+
+ARCH=""
+BUILD_TYPE=release
+MINIFY=1
+STEPS=()
+while [ $# -gt 0 ]; do
+	case "$1" in
+		--arch) ARCH="$2"; shift 2 ;;
+		--arch=*) ARCH="${1#*=}"; shift ;;
+		--debug) BUILD_TYPE=debug; shift ;;
+		--no-minify) MINIFY=0; shift ;;
+		-h|--help) sed -n '7,35p' "$0"; exit 0 ;;
+		all) STEPS+=(sdk deps prefix modules server bootstrap apk); shift ;;
+		sdk|deps|prefix|modules|server|bootstrap|apk) STEPS+=("$1"); shift ;;
+		*) die "Unknown argument: $1 (see --help)" ;;
+	esac
+done
+[ ${#STEPS[@]} -gt 0 ] || { sed -n '7,35p' "$0"; exit 1; }
+
+if [ -z "$ARCH" ]; then
+	if [ "$IS_TERMUX" = 1 ]; then ARCH="$HOST_ARCH"; else ARCH=arm64; fi
+fi
+case "$ARCH" in
+	arm64) ABI=arm64-v8a; NDK_TRIPLE=aarch64-linux-android ;;
+	x64) ABI=x86_64; NDK_TRIPLE=x86_64-linux-android ;;
+	*) die "Unsupported architecture: $ARCH (arm64 or x64)" ;;
+esac
+
+APP_ID="$(prop applicationId)"
+MIN_SDK="$(prop minSdk)"
+PREFIX_DIR="$BUILD_DIR/prefix-$ARCH"
+SERVER_DIR="$(dirname "$ROOT")/vscode-reh-web-android-$ARCH"
+BOOTSTRAP_ZIP="$BUILD_DIR/bootstrap-$ARCH.zip"
+
+if [ "$IS_TERMUX" = 1 ]; then
+	export ANDROID_HOME="${ANDROID_HOME:-$HOME/android-sdk}"
+else
+	export ANDROID_HOME="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-$HOME/Android/Sdk}}"
+fi
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+
+NDK_VERSION="27.2.12479018"
+SDK_PLATFORM="android-35"
+SDK_BUILD_TOOLS="35.0.0"
+
+log "Host: $([ "$IS_TERMUX" = 1 ] && echo "Termux ($HOST_ARCH)" || echo "$(uname -s) ($HOST_ARCH)"), target: android-$ARCH ($ABI), steps: ${STEPS[*]}"
+mkdir -p "$BUILD_DIR"
+
+need() { command -v "$1" >/dev/null 2>&1 || die "'$1' is required. $2"; }
+
+pnpm_cmd() {
+	if command -v pnpm >/dev/null 2>&1; then
+		pnpm "$@"
+	else
+		# The version pinned in package.json (packageManager)
+		npx --yes "pnpm@$(node -p "require('$ROOT/package.json').packageManager.split('@')[1]")" "$@"
+	fi
+}
+
+# --- sdk ---------------------------------------------------------------------------------
+
+step_sdk() {
+	need java "Install a JDK 17+ (Termux: pkg install openjdk-21)."
+	local cmdline="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+	if [ ! -x "$cmdline" ]; then
+		log "Installing the Android command line tools in $ANDROID_HOME..."
+		need unzip "Install unzip."
+		local os=linux
+		[ "$(uname -s)" = Darwin ] && os=mac
+		# The command line tools are Java: the Linux package also works in Termux
+		local url="https://dl.google.com/android/repository/commandlinetools-$os-13114758_latest.zip"
+		local tmp; tmp="$(mktemp -d)"
+		curl -fL --retry 4 -o "$tmp/cmdline-tools.zip" "$url"
+		mkdir -p "$ANDROID_HOME/cmdline-tools"
+		unzip -q "$tmp/cmdline-tools.zip" -d "$tmp"
+		rm -rf "$ANDROID_HOME/cmdline-tools/latest"
+		mv "$tmp/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+		rm -rf "$tmp"
+	fi
+	local packages=("platform-tools" "platforms;$SDK_PLATFORM" "build-tools;$SDK_BUILD_TOOLS")
+	if [ "$IS_TERMUX" = 0 ]; then
+		packages+=("ndk;$NDK_VERSION")
+	fi
+	log "Installing ${packages[*]}..."
+	yes | "$cmdline" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+	"$cmdline" --sdk_root="$ANDROID_HOME" "${packages[@]}"
+	if [ "$IS_TERMUX" = 1 ]; then
+		# The SDK's aapt2 and platform-tools are x86 Linux binaries: use the Termux ones
+		command -v aapt2 >/dev/null 2>&1 || pkg install -y aapt2 || pkg install -y aapt
+	fi
+}
+
+# --- deps --------------------------------------------------------------------------------
+
+step_deps() {
+	need node "Install Node.js $(cat "$ROOT/.nvmrc") (Termux: pkg install nodejs-lts)."
+	cd "$ROOT"
+	if [ "$IS_TERMUX" = 1 ]; then
+		# The desktop (Electron) native modules can't be built in Termux and are not
+		# needed for the server: skip the scripts of the root and run the postinstall
+		# script, which installs the other roots (build/, remote/, extensions/...).
+		export ELECTRON_SKIP_BINARY_DOWNLOAD=1 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 PUPPETEER_SKIP_DOWNLOAD=1
+		export VSCODE_SEQUENTIAL_NATIVE_INSTALLS=1
+		pnpm_cmd install --ignore-scripts
+		node build/npm/postinstall.ts
+	else
+		pnpm_cmd install
+	fi
+}
+
+# --- prefix ------------------------------------------------------------------------------
+
+step_prefix() {
+	need node "Install Node.js."
+	need tar "Install tar."
+	local packages; packages="$(prop packages) ${VSDROID_EXTRA_PACKAGES:-}"
+	node "$SCRIPT_DIR/scripts/fetch-termux-packages.mjs" \
+		--arch "$ARCH" \
+		--out "$PREFIX_DIR" \
+		--cache "$BUILD_DIR/termux-cache-$ARCH" \
+		--app-id "$APP_ID" \
+		--repo "$(prop termuxRepo)" \
+		--node-package "$(prop nodePackage)" \
+		--packages "$packages"
+}
+
+# --- modules -----------------------------------------------------------------------------
+
+node_target_version() {
+	[ -f "$PREFIX_DIR/node-version.txt" ] || die "Run the 'prefix' step first."
+	tr -d '[:space:]' < "$PREFIX_DIR/node-version.txt"
+}
+
+remote_modules_cache() { echo "$BUILD_DIR/remote-node_modules-$ARCH"; }
+
+remote_modules_stamp() {
+	{ cat "$ROOT/remote/pnpm-lock.yaml"; node_target_version; echo "$ARCH"; } | node -e "
+		const h = require('crypto').createHash('sha256');
+		process.stdin.on('data', d => h.update(d)).on('end', () => console.log(h.digest('hex')));"
+}
+
+# remote/node_modules/.vsdroid-android marks an install for Android (complete when
+# .vsdroid-stamp exists too). Moves remote/node_modules (built for the host) aside,
+# and puts the Android one in place.
+swap_in_android_modules() {
+	if [ -d "$ROOT/remote/node_modules" ] && [ ! -e "$ROOT/remote/node_modules/.vsdroid-android" ]; then
+		rm -rf "$ROOT/remote/.node_modules.host"
+		mv "$ROOT/remote/node_modules" "$ROOT/remote/.node_modules.host"
+	fi
+	if [ -d "$(remote_modules_cache)" ]; then
+		rm -rf "$ROOT/remote/node_modules"
+		mv "$(remote_modules_cache)" "$ROOT/remote/node_modules"
+	fi
+}
+
+swap_out_android_modules() {
+	if [ -e "$ROOT/remote/node_modules/.vsdroid-android" ]; then
+		rm -rf "$(remote_modules_cache)"
+		mv "$ROOT/remote/node_modules" "$(remote_modules_cache)"
+	fi
+	if [ -d "$ROOT/remote/.node_modules.host" ]; then
+		rm -rf "$ROOT/remote/node_modules"
+		mv "$ROOT/remote/.node_modules.host" "$ROOT/remote/node_modules"
+	fi
+}
+
+node_headers() {
+	local version="$1"
+	local dir="$BUILD_DIR/node-headers/node-v$version"
+	if [ ! -f "$dir/include/node/node.h" ]; then
+		log "Downloading the Node.js $version headers..." >&2
+		mkdir -p "$BUILD_DIR/node-headers"
+		curl -fL --retry 4 "https://nodejs.org/dist/v$version/node-v$version-headers.tar.gz" | tar -xz -C "$BUILD_DIR/node-headers"
+	fi
+	echo "$dir"
+}
+
+node_gyp() {
+	if command -v node-gyp >/dev/null 2>&1; then
+		node-gyp "$@"
+	elif [ -f "$ROOT/node_modules/node-gyp/bin/node-gyp.js" ]; then
+		node "$ROOT/node_modules/node-gyp/bin/node-gyp.js" "$@"
+	else
+		npx --yes node-gyp@11 "$@"
+	fi
+}
+
+step_modules() {
+	local version; version="$(node_target_version)"
+	local stamp; stamp="$(remote_modules_stamp)"
+	local headers; headers="$(node_headers "$version")"
+
+	trap swap_out_android_modules EXIT
+	swap_in_android_modules
+	if [ -f "$ROOT/remote/node_modules/.vsdroid-stamp" ] && [ "$(cat "$ROOT/remote/node_modules/.vsdroid-stamp")" = "$stamp" ]; then
+		log "The native modules for android-$ARCH are up to date."
+		swap_out_android_modules
+		trap - EXIT
+		return
+	fi
+
+	log "Installing the server dependencies for android-$ARCH..."
+	rm -rf "$ROOT/remote/node_modules"
+	(cd "$ROOT/remote" && pnpm_cmd install --frozen-lockfile --ignore-scripts --os android --cpu "$ARCH")
+	touch "$ROOT/remote/node_modules/.vsdroid-android"
+
+	# Toolchain: the NDK on a PC, clang in Termux
+	local -a env_vars
+	# Node.js' common.gypi needs android_ndk_path with OS=android (only for an include path)
+	local ndk_path
+	if [ "$IS_TERMUX" = 1 ]; then
+		need clang "Run: pkg install clang make python binutils"
+		env_vars=(CC=clang CXX=clang++ LINK=clang++ AR=llvm-ar)
+		ndk_path="${PREFIX:-/data/data/com.termux/files/usr}"
+	else
+		local ndk="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/$NDK_VERSION}"
+		[ -d "$ndk" ] || die "Android NDK not found in $ndk. Run the 'sdk' step or set ANDROID_NDK_HOME."
+		local host_tag=linux-x86_64
+		[ "$(uname -s)" = Darwin ] && host_tag=darwin-x86_64
+		local bin="$ndk/toolchains/llvm/prebuilt/$host_tag/bin"
+		ndk_path="$ndk"
+		env_vars=(
+			"CC=$bin/$NDK_TRIPLE$MIN_SDK-clang"
+			"CXX=$bin/$NDK_TRIPLE$MIN_SDK-clang++"
+			"LINK=$bin/$NDK_TRIPLE$MIN_SDK-clang++"
+			"AR=$bin/llvm-ar"
+			"RANLIB=$bin/llvm-ranlib"
+			"STRIP=$bin/llvm-strip"
+			"CC_host=cc" "CXX_host=c++" "LINK_host=c++" "AR_host=ar"
+		)
+	fi
+
+	# The native modules that the server can't work without
+	local required=" node-pty @vscode/spdlog @parcel/watcher "
+	local failed=()
+	local jobs; jobs="$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)"
+	local gyp
+	while IFS= read -r gyp; do
+		# Only the packages themselves: .pnpm/<id>/node_modules/[@scope/]<name>/binding.gyp
+		[[ "$gyp" =~ /\.pnpm/[^/]+/node_modules/(@[^/]+/)?[^/]+/binding\.gyp$ ]] || continue
+		local dir; dir="$(dirname "$gyp")"
+		local name; name="$(node -p "require(process.argv[1]).name" "$dir/package.json")"
+		case "$name" in
+			@vscode/windows-*|windows-*|cpu-features|koffi) continue ;;
+		esac
+		log "Building $name for android-$ARCH..."
+		if (
+			cd "$dir"
+			export "${env_vars[@]}"
+			export GYP_DEFINES="OS=android android_ndk_path=$ndk_path" npm_config_nodedir="$headers" npm_config_arch="$ARCH" npm_config_target_arch="$ARCH"
+			node_gyp rebuild --release --arch="$ARCH" --nodedir="$headers" -j "$jobs"
+		); then
+			if [ "$IS_TERMUX" = 0 ]; then
+				find "$dir/build/Release" -maxdepth 1 -name '*.node' -exec "$bin/llvm-strip" --strip-unneeded {} \; 2>/dev/null || true
+			fi
+		else
+			if [[ "$required" == *" $name "* ]]; then
+				die "Failed to build $name for android-$ARCH."
+			fi
+			warn "Failed to build the optional module $name: the features that use it won't be available."
+			rm -rf "$dir/build"
+			failed+=("$name")
+		fi
+	done < <(find "$ROOT/remote/node_modules/.pnpm" -mindepth 4 -maxdepth 5 -name binding.gyp 2>/dev/null | sort)
+
+	echo "$stamp" > "$ROOT/remote/node_modules/.vsdroid-stamp"
+	[ ${#failed[@]} -eq 0 ] || warn "Optional modules not built: ${failed[*]}"
+	swap_out_android_modules
+	trap - EXIT
+}
+
+# --- server ------------------------------------------------------------------------------
+
+step_server() {
+	[ -d "$(remote_modules_cache)" ] || die "Run the 'modules' step first."
+	cd "$ROOT"
+	local task="vscode-reh-web-android-$ARCH"
+	[ "$MINIFY" = 1 ] && task="$task-min"
+	trap swap_out_android_modules EXIT
+	swap_in_android_modules
+	log "Building the server ($task)..."
+	pnpm_cmd run gulp "$task"
+	swap_out_android_modules
+	trap - EXIT
+	[ -f "$SERVER_DIR/out/server-main.js" ] || die "The server build did not produce $SERVER_DIR/out/server-main.js"
+	log "Server ready in $SERVER_DIR"
+}
+
+# --- bootstrap ---------------------------------------------------------------------------
+
+step_bootstrap() {
+	[ -d "$PREFIX_DIR/usr" ] || die "Run the 'prefix' step first."
+	[ -f "$SERVER_DIR/out/server-main.js" ] || die "Run the 'server' step first."
+	node "$SCRIPT_DIR/scripts/make-bootstrap.mjs" \
+		--prefix "$PREFIX_DIR/usr" \
+		--server "$SERVER_DIR" \
+		--out "$BOOTSTRAP_ZIP"
+}
+
+# --- apk ---------------------------------------------------------------------------------
+
+step_apk() {
+	[ -f "$BOOTSTRAP_ZIP" ] || die "Run the 'bootstrap' step first."
+	need java "Install a JDK 17+ (Termux: pkg install openjdk-21)."
+	[ -d "$ANDROID_HOME/platforms" ] || die "Android SDK not found in $ANDROID_HOME. Run the 'sdk' step."
+	cd "$SCRIPT_DIR"
+	local -a gradle_args=("-Pvsdroid.arch=$ARCH" "-Pvsdroid.bootstrap=$BOOTSTRAP_ZIP")
+	if [ "$IS_TERMUX" = 1 ]; then
+		# The aapt2 of Maven is an x86 Linux binary: use the one of Termux
+		local aapt2; aapt2="$(command -v aapt2 || true)"
+		[ -n "$aapt2" ] || die "aapt2 not found. Run: pkg install aapt2"
+		gradle_args+=("-Pandroid.aapt2FromMavenOverride=$aapt2" "--no-daemon" "-Dorg.gradle.jvmargs=-Xmx2g")
+	fi
+	echo "sdk.dir=$ANDROID_HOME" > "$SCRIPT_DIR/local.properties"
+	local task=assembleRelease
+	[ "$BUILD_TYPE" = debug ] && task=assembleDebug
+	local gradle=./gradlew
+	if [ "$IS_TERMUX" = 1 ] && command -v gradle >/dev/null 2>&1; then
+		gradle=gradle
+	fi
+	log "Building the APK ($task)..."
+	"$gradle" "${gradle_args[@]}" "$task"
+	local apk
+	apk="$(find "$SCRIPT_DIR/app/build/outputs/apk/$BUILD_TYPE" -name '*.apk' | head -n1)"
+	[ -n "$apk" ] || die "No APK was produced"
+	mkdir -p "$ROOT/.build/android/out"
+	cp "$apk" "$ROOT/.build/android/out/"
+	log "APK: $ROOT/.build/android/out/$(basename "$apk")"
+	if [ "$IS_TERMUX" = 1 ]; then
+		log "To install it: termux-open $ROOT/.build/android/out/$(basename "$apk")"
+	else
+		log "To install it: adb install -r $ROOT/.build/android/out/$(basename "$apk")"
+	fi
+}
+
+for step in "${STEPS[@]}"; do
+	"step_$step"
+done

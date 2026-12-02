@@ -1,0 +1,96 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+package io.vsdroid;
+
+import android.content.Context;
+import android.os.SystemClock;
+import android.view.KeyCharacterMap;
+import android.view.KeyEvent;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputConnectionWrapper;
+import android.webkit.WebView;
+
+/**
+ * WebView of the VS Code workbench. Applies the sticky modifiers of the extra keys
+ * (Ctrl, Alt, Shift) to the characters typed with the on-screen keyboard, so that
+ * Ctrl+S, Ctrl+P, Ctrl+C in the terminal... work without a hardware keyboard.
+ */
+public final class VsWebView extends WebView {
+
+	/** Source of the sticky modifiers (the extra keys row). */
+	public interface Modifiers {
+		/** Meta state to apply to the next key, and consumes the one-shot modifiers. */
+		int consumeMetaState();
+
+		boolean hasMetaState();
+	}
+
+	private Modifiers modifiers;
+
+	public VsWebView(Context context) {
+		super(context);
+	}
+
+	public void setModifiers(Modifiers modifiers) {
+		this.modifiers = modifiers;
+	}
+
+	@Override
+	public InputConnection onCreateInputConnection(EditorInfo outAttrs) {
+		InputConnection connection = super.onCreateInputConnection(outAttrs);
+		if (connection == null) {
+			return null;
+		}
+		// Desktop-like typing: no auto-correction or suggestions in code
+		outAttrs.inputType |= EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+		outAttrs.imeOptions |= EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+		return new InputConnectionWrapper(connection, true) {
+			@Override
+			public boolean commitText(CharSequence text, int newCursorPosition) {
+				if (modifiers != null && modifiers.hasMetaState() && text != null && text.length() == 1) {
+					sendCharacter(text.charAt(0), modifiers.consumeMetaState());
+					return true;
+				}
+				return super.commitText(text, newCursorPosition);
+			}
+
+			@Override
+			public boolean sendKeyEvent(KeyEvent event) {
+				if (modifiers != null && modifiers.hasMetaState() && event.getAction() == KeyEvent.ACTION_DOWN) {
+					int meta = modifiers.consumeMetaState();
+					sendKey(event.getKeyCode(), meta);
+					return true;
+				}
+				return super.sendKeyEvent(event);
+			}
+		};
+	}
+
+	/** Sends a character with the given meta state, as a hardware keyboard would. */
+	public void sendCharacter(char c, int metaState) {
+		KeyCharacterMap map = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD);
+		KeyEvent[] events = map.getEvents(new char[] { Character.toLowerCase(c) });
+		if (events == null) {
+			return;
+		}
+		for (KeyEvent event : events) {
+			if (event.getKeyCode() == KeyEvent.KEYCODE_SHIFT_LEFT || event.getKeyCode() == KeyEvent.KEYCODE_SHIFT_RIGHT) {
+				continue;
+			}
+			int meta = metaState | (Character.isUpperCase(c) ? KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON : 0);
+			dispatchKeyEvent(new KeyEvent(event.getDownTime(), event.getEventTime(), event.getAction(), event.getKeyCode(), 0, meta | event.getMetaState()));
+		}
+	}
+
+	/** Sends a key press (down and up) with the given meta state. */
+	public void sendKey(int keyCode, int metaState) {
+		long now = SystemClock.uptimeMillis();
+		requestFocus();
+		dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, metaState));
+		dispatchKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, metaState));
+	}
+}

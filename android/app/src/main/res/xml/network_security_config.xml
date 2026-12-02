@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+	<!-- The VS Code server listens on the loopback interface only, over HTTP -->
+	<domain-config cleartextTrafficPermitted="true">
+		<domain includeSubdomains="false">127.0.0.1</domain>
+		<domain includeSubdomains="true">localhost</domain>
+	</domain-config>
+</network-security-config>

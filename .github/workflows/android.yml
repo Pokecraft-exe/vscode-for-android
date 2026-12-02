@@ -1,0 +1,43 @@
+name: Android (tablet APK)
+
+# Builds the VS Code Android app (see android/README.md). Manual, as it takes a while.
+on:
+  workflow_dispatch:
+    inputs:
+      arch:
+        description: Target architecture
+        type: choice
+        options: [arm64, x64]
+        default: arm64
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Install system dependencies
+        run: sudo apt-get update && sudo apt-get install -y libkrb5-dev libx11-dev libxkbfile-dev libsecret-1-dev xz-utils unzip
+
+      - name: Build the APK
+        env:
+          ANDROID_HOME: ${{ runner.temp }}/android-sdk
+        run: ./android/build.sh --arch ${{ inputs.arch }} all
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vscode-android-${{ inputs.arch }}
+          path: .build/android/out/*.apk

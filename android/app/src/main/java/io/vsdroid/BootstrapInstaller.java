@@ -1,0 +1,331 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+package io.vsdroid;
+
+import android.content.Context;
+import android.content.res.AssetFileDescriptor;
+import android.os.Environment;
+import android.system.Os;
+import android.system.OsConstants;
+import android.util.Log;
+
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+/**
+ * Installs the prefix and the VS Code server from assets/bootstrap.zip (made by
+ * android/scripts/make-bootstrap.mjs) on first launch and after app updates.
+ * $HOME is never touched by updates.
+ */
+public final class BootstrapInstaller {
+
+	private static final String TAG = "VsDroid.Install";
+	private static final String ASSET = "bootstrap.zip";
+	private static final String VERSION_ASSET = "bootstrap.version";
+
+	public interface Progress {
+		void onProgress(int percent);
+	}
+
+	private BootstrapInstaller() {
+	}
+
+	private static File versionFile(Context context) {
+		return new File(VsDroid.filesDir(context), ".vsdroid-version");
+	}
+
+	public static String bundledVersion(Context context) throws IOException {
+		try (InputStream in = context.getAssets().open(VERSION_ASSET)) {
+			return readAll(in).trim();
+		}
+	}
+
+	public static boolean isInstalled(Context context) {
+		try {
+			File version = versionFile(context);
+			return version.exists()
+				&& new File(VsDroid.serverDir(context), "out/server-main.js").exists()
+				&& readFile(version).trim().equals(bundledVersion(context));
+		} catch (IOException e) {
+			return false;
+		}
+	}
+
+	/** Installs the bootstrap if needed. Runs on a background thread. */
+	public static synchronized void install(Context context, Progress progress) throws IOException {
+		File files = VsDroid.filesDir(context);
+		File prefix = VsDroid.prefix(context);
+		File staging = new File(files, "usr-staging");
+		File home = VsDroid.home(context);
+
+		if (!isInstalled(context)) {
+			Log.i(TAG, "Installing the bootstrap " + bundledVersion(context));
+			deleteRecursively(staging);
+			mkdirs(staging);
+
+			long total = assetLength(context);
+			List<String> symlinks = new ArrayList<>();
+			List<String> executables = new ArrayList<>();
+			byte[] buffer = new byte[256 * 1024];
+
+			try (CountingInputStream counting = new CountingInputStream(context.getAssets().open(ASSET));
+				ZipInputStream zip = new ZipInputStream(counting)) {
+				ZipEntry entry;
+				int lastPercent = -1;
+				while ((entry = zip.getNextEntry()) != null) {
+					String name = entry.getName();
+					if (name.startsWith(".vsdroid/")) {
+						if (name.equals(".vsdroid/symlinks.txt")) {
+							symlinks = lines(zip);
+						} else if (name.equals(".vsdroid/executables.txt")) {
+							executables = lines(zip);
+						}
+						continue;
+					}
+					File target = resolve(staging, name);
+					if (target == null) {
+						continue;
+					}
+					if (entry.isDirectory()) {
+						mkdirs(target);
+					} else {
+						mkdirs(target.getParentFile());
+						try (OutputStream out = new FileOutputStream(target)) {
+							int read;
+							while ((read = zip.read(buffer)) != -1) {
+								out.write(buffer, 0, read);
+							}
+						}
+					}
+					if (total > 0) {
+						int percent = (int) Math.min(99, counting.count * 100 / total);
+						if (percent != lastPercent) {
+							lastPercent = percent;
+							progress.onProgress(percent);
+						}
+					}
+				}
+			}
+
+			for (String line : symlinks) {
+				int tab = line.indexOf('\t');
+				if (tab <= 0) {
+					continue;
+				}
+				File link = resolve(staging, line.substring(0, tab));
+				if (link == null) {
+					continue;
+				}
+				mkdirs(link.getParentFile());
+				try {
+					link.delete();
+					Os.symlink(line.substring(tab + 1), link.getAbsolutePath());
+				} catch (Exception e) {
+					Log.w(TAG, "Could not create the symlink " + link, e);
+				}
+			}
+
+			for (String path : executables) {
+				File file = resolve(staging, path);
+				if (file != null && file.exists()) {
+					try {
+						Os.chmod(file.getAbsolutePath(), 0700);
+					} catch (Exception e) {
+						Log.w(TAG, "Could not chmod " + file, e);
+					}
+				}
+			}
+
+			deleteRecursively(prefix);
+			if (!staging.renameTo(prefix)) {
+				throw new IOException("Could not move " + staging + " to " + prefix);
+			}
+			try (OutputStream out = new FileOutputStream(versionFile(context))) {
+				out.write(bundledVersion(context).getBytes(StandardCharsets.UTF_8));
+			}
+			Log.i(TAG, "Bootstrap installed");
+		}
+
+		mkdirs(VsDroid.tmpDir(context));
+		setupHome(context, home);
+		progress.onProgress(100);
+	}
+
+	/** First-launch content of $HOME. Existing files are never overwritten. */
+	private static void setupHome(Context context, File home) throws IOException {
+		mkdirs(home);
+		mkdirs(new File(home, "projects"));
+		mkdirs(new File(home, ".npm-global"));
+
+		writeIfMissing(new File(home, ".bashrc"),
+			"# ~/.bashrc of VS Code for Android\n"
+				+ "export PS1='\\[\\e[32m\\]\\w\\[\\e[0m\\] \\$ '\n"
+				+ "alias ls='ls --color=auto'\n"
+				+ "alias ll='ls -alF'\n"
+				+ "alias grep='grep --color=auto'\n");
+		writeIfMissing(new File(home, ".bash_profile"), "[ -f ~/.bashrc ] && . ~/.bashrc\n");
+		writeIfMissing(new File(home, ".gitconfig"),
+			"[init]\n\tdefaultBranch = main\n[core]\n\tfileMode = false\n");
+		writeIfMissing(new File(home, ".npmrc"), "prefix=" + new File(home, ".npm-global").getAbsolutePath() + "\n");
+
+		// Defaults of the remote (machine) settings, adapted to tablets
+		File machineSettings = new File(VsDroid.serverDataDir(context), "data/Machine/settings.json");
+		String bash = new File(VsDroid.prefix(context), "bin/bash").getAbsolutePath();
+		writeIfMissing(machineSettings, "{\n"
+			+ "\t\"terminal.integrated.defaultProfile.linux\": \"bash\",\n"
+			+ "\t\"terminal.integrated.profiles.linux\": {\n"
+			+ "\t\t\"bash\": { \"path\": \"" + bash + "\", \"args\": [\"-l\"], \"icon\": \"terminal-bash\" },\n"
+			+ "\t\t\"sh\": { \"path\": \"/system/bin/sh\", \"icon\": \"terminal\" }\n"
+			+ "\t},\n"
+			+ "\t\"terminal.integrated.fontSize\": 15,\n"
+			+ "\t\"editor.fontSize\": 15,\n"
+			+ "\t\"editor.lineHeight\": 1.5,\n"
+			+ "\t\"git.path\": \"" + new File(VsDroid.prefix(context), "bin/git").getAbsolutePath() + "\",\n"
+			+ "\t\"files.watcherExclude\": { \"**/node_modules/**\": true, \"**/.git/objects/**\": true }\n"
+			+ "}\n");
+
+		// ~/storage -> shared storage (like termux-setup-storage)
+		File storage = new File(home, "storage");
+		if (!storage.exists()) {
+			try {
+				Os.symlink(Environment.getExternalStorageDirectory().getAbsolutePath(), storage.getAbsolutePath());
+			} catch (Exception e) {
+				Log.w(TAG, "Could not link ~/storage", e);
+			}
+		}
+	}
+
+	private static void writeIfMissing(File file, String content) throws IOException {
+		if (file.exists()) {
+			return;
+		}
+		mkdirs(file.getParentFile());
+		try (OutputStream out = new FileOutputStream(file)) {
+			out.write(content.getBytes(StandardCharsets.UTF_8));
+		}
+	}
+
+	/** Resolves a path of the zip ("usr/...") in the staging directory, refusing path traversal. */
+	private static File resolve(File staging, String name) throws IOException {
+		if (!name.startsWith("usr/") && !name.equals("usr")) {
+			return null;
+		}
+		String relative = name.equals("usr") ? "" : name.substring("usr/".length());
+		for (String segment : relative.split("/")) {
+			if (segment.equals("..")) {
+				throw new IOException("Invalid path in the bootstrap: " + name);
+			}
+		}
+		return relative.isEmpty() ? staging : new File(staging, relative);
+	}
+
+	private static String readFile(File file) throws IOException {
+		try (InputStream in = new java.io.FileInputStream(file)) {
+			return readAll(in);
+		}
+	}
+
+	private static long assetLength(Context context) {
+		try (AssetFileDescriptor fd = context.getAssets().openFd(ASSET)) {
+			return fd.getLength();
+		} catch (IOException e) {
+			return -1;
+		}
+	}
+
+	private static List<String> lines(InputStream in) throws IOException {
+		List<String> lines = new ArrayList<>();
+		BufferedReader reader = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8));
+		String line;
+		while ((line = reader.readLine()) != null) {
+			if (!line.isEmpty()) {
+				lines.add(line);
+			}
+		}
+		return lines;
+	}
+
+	private static String readAll(InputStream in) throws IOException {
+		ByteArrayOutputStream out = new ByteArrayOutputStream();
+		byte[] buffer = new byte[8192];
+		int read;
+		while ((read = in.read(buffer)) != -1) {
+			out.write(buffer, 0, read);
+		}
+		return out.toString("UTF-8");
+	}
+
+	private static void mkdirs(File dir) throws IOException {
+		if (dir != null && !dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) {
+			throw new IOException("Could not create " + dir);
+		}
+	}
+
+	/** Deletes a directory without following symlinks. */
+	static void deleteRecursively(File file) {
+		if (file == null) {
+			return;
+		}
+		try {
+			if (OsConstants.S_ISDIR(Os.lstat(file.getAbsolutePath()).st_mode)) {
+				File[] children = file.listFiles();
+				if (children != null) {
+					for (File child : children) {
+						deleteRecursively(child);
+					}
+				}
+			}
+		} catch (Exception e) {
+			Log.w(TAG, "Could not list " + file, e);
+		}
+		file.delete();
+	}
+
+	private static final class CountingInputStream extends FilterInputStream {
+		long count;
+
+		CountingInputStream(InputStream in) {
+			super(in);
+		}
+
+		@Override
+		public int read() throws IOException {
+			int b = super.read();
+			if (b != -1) {
+				count++;
+			}
+			return b;
+		}
+
+		@Override
+		public int read(byte[] b, int off, int len) throws IOException {
+			int read = super.read(b, off, len);
+			if (read > 0) {
+				count += read;
+			}
+			return read;
+		}
+
+		@Override
+		public long skip(long n) throws IOException {
+			long skipped = super.skip(n);
+			count += skipped;
+			return skipped;
+		}
+	}
+}

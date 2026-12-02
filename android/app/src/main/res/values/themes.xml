@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+	<style name="Theme.VsDroid" parent="@android:style/Theme.Material.NoActionBar">
+		<item name="android:colorPrimary">#1E1E1E</item>
+		<item name="android:colorPrimaryDark">#181818</item>
+		<item name="android:colorAccent">#0078D4</item>
+		<item name="android:windowBackground">@color/background</item>
+		<item name="android:statusBarColor">#181818</item>
+		<item name="android:navigationBarColor">#181818</item>
+	</style>
+	<color name="background">#1F1F1F</color>
+	<color name="extra_keys_background">#252526</color>
+	<color name="extra_keys_text">#CCCCCC</color>
+	<color name="extra_keys_active">#0078D4</color>
+</resources>

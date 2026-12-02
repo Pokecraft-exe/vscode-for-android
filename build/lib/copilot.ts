@@ -147,7 +147,8 @@ const copilotOptionalNativePayloadFiles = [
  * for architectures other than the build target.
  */
 export function getRipgrepExcludeFilter(platform: string, arch: string): string[] {
-	const { nodePlatform, nodeArch } = toNodePlatformArch(platform, arch);
+	// Android uses the statically linked Linux binaries (see androidRipgrepTask in gulpfile.reh.ts)
+	const { nodePlatform, nodeArch } = toNodePlatformArch(platform === 'android' ? 'linux' : platform, arch);
 	const target = `${nodePlatform}-${nodeArch}`;
 	const nonTargetPlatforms = ripgrepUniversalPlatforms.filter(p => p !== target);
 

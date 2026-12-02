@@ -1,0 +1,193 @@
+# VS Code pour Android (tablettes)
+
+Ce dossier contient l'application Android native de VS Code, pensée pour les tablettes
+(et utilisable sur téléphone, Chromebook, Samsung DeX…). Elle se compile **depuis un PC**
+(Linux, macOS, WSL2) **ou directement sur Android avec Termux**.
+
+## Principe
+
+L'application embarque tout ce qu'il faut pour fonctionner **hors ligne, sans Termux ni
+serveur distant** :
+
+```
+APK
+ └─ assets/bootstrap.zip            extrait au premier lancement dans /data/data/io.vsdroid/files
+     ├─ usr/                        $PREFIX : Node.js, bash, git, ssh, coreutils… (paquets Termux)
+     └─ usr/opt/vscode-server/      le serveur VS Code de ce dépôt (cible gulp vscode-reh-web-android-*)
+```
+
+1. Au premier lancement, l'application extrait le préfixe Unix et le serveur VS Code.
+2. Un service de premier plan lance le serveur (`node out/server-main.js`) sur
+   `127.0.0.1:18765`, protégé par un jeton de connexion aléatoire.
+3. L'interface VS Code (le « workbench » web de ce dépôt) s'affiche en plein écran dans une
+   WebView, avec une intégration tablette.
+
+### Fonctionnalités conservées
+
+Comme le serveur VS Code tourne sur l'appareil, on garde quasiment tout VS Code :
+
+| Fonctionnalité | Statut |
+| --- | --- |
+| Éditeur, IntelliSense, recherche (ripgrep), multi-curseurs, thèmes, paramètres | ✅ |
+| Terminal intégré (bash, node-pty) | ✅ |
+| Git intégré (git du préfixe), SSH | ✅ |
+| Extensions (hôte d'extensions Node.js + galerie [Open VSX](https://open-vsx.org)) | ✅ (*) |
+| Webviews (aperçu Markdown, extensions) — servies localement, hors ligne | ✅ |
+| Débogage Node.js (js-debug), tâches, npm | ✅ |
+| Presse-papiers (lecture/écriture), téléchargements, envoi de fichiers | ✅ (pont natif) |
+| Accès au stockage partagé (`~/storage` → `/sdcard`) | ✅ (permission demandée) |
+
+(*) Les extensions purement JavaScript/WebAssembly fonctionnent. Celles qui embarquent des
+binaires Linux glibc (certains serveurs de langage) peuvent ne pas fonctionner : on peut
+souvent installer l'outil équivalent via les paquets Termux (voir `VSDROID_EXTRA_PACKAGES`).
+
+### Intégration tablette
+
+- Interface « bureau » complète (user-agent tablette sans `Mobile`), redimensionnable en
+  multi-fenêtres / DeX / ChromeOS, pas de recréation de la vue lors des rotations.
+- **Barre de touches** au-dessus du clavier virtuel (comme Termux) : `ESC`, `TAB`,
+  `CTRL`/`ALT`/`SHIFT` collants (un appui = touche suivante, double appui = verrouillé, et ils
+  s'appliquent aussi aux lettres du clavier virtuel : `CTRL` puis `s` = enregistrer), flèches
+  avec répétition, `HOME`/`END`/`PGUP`/`PGDN`/`DEL`, palette de commandes (`⌘`), ouverture
+  rapide (`📄`), terminal (`>_`), plein écran (`⛶`), masquer le clavier (`⌨`).
+  Elle se masque automatiquement avec un clavier physique.
+- Clavier physique et souris/trackpad : raccourcis VS Code, clic droit, survol, défilement.
+- Bouton retour = `Échap` (ferme menus, widgets…), deux fois pour quitter. `F11` = plein écran.
+- Le serveur continue de tourner en arrière-plan (notification avec bouton *Arrêter*).
+- Les liens externes et les autres serveurs locaux (`localhost:3000`…) s'ouvrent dans le navigateur.
+
+## Compiler
+
+Toutes les étapes passent par un seul script, identique sur PC et sur Termux :
+
+```bash
+./android/build.sh --arch arm64 all
+```
+
+L'APK est produit dans `.build/android/out/`. Les étapes peuvent être lancées séparément
+(elles sont incrémentales et dans cet ordre) :
+
+| Étape | Rôle |
+| --- | --- |
+| `sdk` | Installe le SDK Android (+ le NDK sur PC) dans `$ANDROID_HOME` |
+| `deps` | `pnpm install` du dépôt |
+| `prefix` | Télécharge Node.js, bash, git… (paquets Termux) et les reloge pour l'application |
+| `modules` | Compile les modules natifs du serveur (node-pty, spdlog, @parcel/watcher, sqlite3…) pour Android |
+| `server` | Compile le serveur VS Code + client web (`gulp vscode-reh-web-android-<arch>-min`) |
+| `bootstrap` | Assemble `bootstrap-<arch>.zip` (préfixe + serveur) |
+| `apk` | Compile l'APK avec Gradle |
+
+Options : `--arch arm64|x64` (x64 pour l'émulateur / certains Chromebooks), `--debug` (APK de
+débogage, WebView inspectable via `chrome://inspect`), `--no-minify` (serveur non minifié, plus
+rapide à compiler).
+
+### Depuis un PC (Linux, macOS, WSL2)
+
+Prérequis : Node.js de la version de [`.nvmrc`](../.nvmrc), Python 3, un compilateur C/C++
+(pour les dépendances du dépôt), un JDK 17+, `curl`, `unzip`, `tar` avec xz, ~20 Go libres.
+
+```bash
+export ANDROID_HOME=~/Android/Sdk          # facultatif (valeur par défaut)
+./android/build.sh --arch arm64 all
+adb install -r .build/android/out/app-release.apk
+```
+
+Les modules natifs sont compilés de façon croisée avec le NDK Android (installé par l'étape
+`sdk`, ou indiqué par `ANDROID_NDK_HOME`), contre les en-têtes de la version exacte de Node.js
+embarquée.
+
+### Sur Android avec Termux
+
+Installez [Termux](https://f-droid.org/packages/com.termux/) (F-Droid ou GitHub, pas Google
+Play), puis :
+
+```bash
+pkg update
+pkg install git nodejs-lts python make clang binutils openjdk-21 gradle unzip curl tar xz-utils
+pkg install aapt2 || pkg install aapt
+termux-setup-storage
+git clone <url-de-ce-dépôt> vscode-for-android && cd vscode-for-android
+./android/build.sh all
+termux-open .build/android/out/app-release.apk
+```
+
+Dans Termux, l'architecture de l'appareil est choisie par défaut, les modules natifs sont
+compilés nativement avec `clang`, et le `aapt2` de Termux remplace celui de Maven (binaire x86).
+Les modules natifs de l'application de bureau (Electron) ne sont pas compilés : ils ne servent
+pas au serveur. Comptez plusieurs Go de RAM (8 Go conseillés) et de la patience pour l'étape
+`server` sur tablette.
+
+### Signature
+
+Sans configuration, l'APK *release* est signé avec la clé de débogage. Pour votre propre clé,
+créez `android/keystore.properties` (ignoré par git) :
+
+```properties
+storeFile=/chemin/vers/ma-cle.jks
+storePassword=…
+keyAlias=…
+keyPassword=…
+```
+
+### Paquets supplémentaires
+
+La liste des paquets du préfixe est dans [`vsdroid.properties`](vsdroid.properties). Pour en
+ajouter (Python, clang, make, Go, Rust…) :
+
+```bash
+VSDROID_EXTRA_PACKAGES="python clang make golang rust" ./android/build.sh prefix bootstrap apk
+```
+
+## Détails techniques
+
+- **Pourquoi `targetSdk 28` ?** Depuis Android 10, une application ciblant l'API 29+ ne peut plus
+  exécuter de fichiers de son répertoire de données (Node.js, bash, git…). Comme Termux,
+  l'application cible donc l'API 28 ; elle s'installe hors Google Play (APK, F-Droid…).
+- **Pourquoi `io.vsdroid` ?** Les paquets Termux contiennent le chemin
+  `/data/data/com.termux/files/usr` compilé en dur. L'identifiant d'application a exactement la
+  même longueur que `com.termux`, ce qui permet de remplacer ce chemin *sur place* dans tous les
+  fichiers (y compris les binaires) sans recompiler les paquets
+  (voir [`scripts/fetch-termux-packages.mjs`](scripts/fetch-termux-packages.mjs)).
+  Si vous changez `applicationId`, gardez 10 caractères. Pour la même raison, l'application ne
+  fonctionne que pour l'utilisateur principal de l'appareil (pas dans un profil professionnel).
+- **Android vu comme Linux** : sous Android, `process.platform` vaut `android`.
+  [`src/vs/base/common/platform.ts`](../src/vs/base/common/platform.ts) le traite comme Linux
+  (profils de terminal, chemins, raccourcis…). ripgrep utilise les binaires Linux statiques de
+  `@vscode/ripgrep-universal`.
+- **Webviews hors ligne** : le workbench charge les webviews depuis
+  `https://<hash>.vscode-cdn.net/…`. L'application intercepte ces requêtes (y compris celles du
+  service worker) et sert les fichiers du serveur local : chaque webview garde son origine isolée
+  et tout fonctionne sans réseau.
+- **Paramètres** : les paramètres utilisateur sont stockés dans la WebView (origine fixe
+  `http://127.0.0.1:18765`). Des valeurs par défaut adaptées à la tablette sont écrites dans les
+  paramètres « machine » du serveur (`~/.vscode-server/data/Machine/settings.json`).
+- **Mises à jour** : à chaque nouvelle version, `usr/` est remplacé ; `home/` (projets,
+  extensions, paramètres, `~/.npm-global`) est conservé.
+- **Journaux** : `files/server.log` (bouton *Journaux* de l'écran d'erreur) et `adb logcat -s VsDroid*`.
+
+### Arborescence
+
+```
+android/
+├── build.sh                     script de compilation (PC + Termux)
+├── vsdroid.properties           identifiant, dépôt et paquets Termux
+├── product.android.json         surcharges de product.json (Open VSX…)
+├── scripts/
+│   ├── fetch-termux-packages.mjs  préfixe Unix (paquets Termux relogés)
+│   └── make-bootstrap.mjs         archive bootstrap.zip (ZIP64)
+└── app/src/main/
+    ├── java/io/vsdroid/
+    │   ├── MainActivity.java      WebView, intégration tablette
+    │   ├── ServerService.java     service de premier plan du serveur
+    │   ├── BootstrapInstaller.java extraction du préfixe et du serveur
+    │   ├── VsDroid.java           chemins et environnement
+    │   ├── VsWebView.java         modificateurs collants sur le clavier virtuel
+    │   ├── ExtraKeysView.java     barre de touches
+    │   ├── WebBridge.java         presse-papiers, téléchargements (WebMessageListener)
+    │   └── WebviewContent.java    webviews hors ligne
+    └── assets/vsdroid-bridge.js   côté page du pont natif
+```
+
+Les modifications hors de ce dossier sont limitées à la cible de build Android du serveur
+([`build/gulpfile.reh.ts`](../build/gulpfile.reh.ts), [`build/lib/copilot.ts`](../build/lib/copilot.ts))
+et à la détection de plateforme ([`src/vs/base/common/platform.ts`](../src/vs/base/common/platform.ts)).

@@ -1,0 +1,615 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+package io.vsdroid;
+
+import android.Manifest;
+import android.app.Activity;
+import android.app.DownloadManager;
+import android.content.ActivityNotFoundException;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Environment;
+import android.os.SystemClock;
+import android.text.method.ScrollingMovementMethod;
+import android.util.Log;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
+import android.webkit.ConsoleMessage;
+import android.webkit.CookieManager;
+import android.webkit.RenderProcessGoneDetail;
+import android.webkit.URLUtil;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.webkit.ServiceWorkerClientCompat;
+import androidx.webkit.ServiceWorkerControllerCompat;
+import androidx.webkit.WebViewFeature;
+
+import java.io.File;
+import java.io.RandomAccessFile;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * VS Code for Android tablets: installs the prefix and the server on first launch,
+ * starts the server (see {@link ServerService}) and shows the VS Code web client in
+ * a full-screen WebView, with tablet integration (extra keys, clipboard, downloads,
+ * file uploads, hardware keyboards and mice).
+ */
+public final class MainActivity extends Activity implements ServerService.Listener, ExtraKeysView.Actions {
+
+	private static final String TAG = "VsDroid";
+	private static final int REQUEST_FILE_CHOOSER = 1;
+	private static final int REQUEST_STORAGE = 2;
+
+	private VsWebView webView;
+	private ExtraKeysView extraKeys;
+	private View overlay;
+	private ProgressBar progress;
+	private TextView status;
+	private TextView logView;
+	private Button retryButton;
+	private Button logsButton;
+
+	private WebBridge bridge;
+	private boolean bridgeHasDocumentStartScript;
+	private ValueCallback<Uri[]> fileChooserCallback;
+	private int serverPort = -1;
+	private String serverToken;
+	private boolean pageLoaded;
+	private boolean imeVisible;
+	private boolean fullscreen;
+	private long lastBackPress;
+	private String pendingFolder;
+
+	@Override
+	protected void onCreate(Bundle savedInstanceState) {
+		super.onCreate(savedInstanceState);
+		buildLayout();
+
+		if (!VsDroid.isSupportedLocation(this)) {
+			showError(getString(R.string.unsupported_user, VsDroid.filesDir(this).getPath()), false);
+			return;
+		}
+
+		pendingFolder = folderFromIntent(getIntent());
+		requestStoragePermission();
+		install();
+	}
+
+	@Override
+	protected void onNewIntent(Intent intent) {
+		super.onNewIntent(intent);
+		String folder = folderFromIntent(intent);
+		if (folder != null && serverPort > 0) {
+			loadWorkbench(folder);
+		} else if (folder != null) {
+			pendingFolder = folder;
+		}
+	}
+
+	@Override
+	protected void onDestroy() {
+		ServerService.removeListener(this);
+		if (webView != null) {
+			webView.destroy();
+		}
+		super.onDestroy();
+	}
+
+	// --- Layout ------------------------------------------------------------------------------
+
+	private void buildLayout() {
+		LinearLayout root = new LinearLayout(this);
+		root.setOrientation(LinearLayout.VERTICAL);
+		root.setBackgroundColor(getColor(R.color.background));
+
+		FrameLayout content = new FrameLayout(this);
+		root.addView(content, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+		webView = new VsWebView(this);
+		webView.setBackgroundColor(getColor(R.color.background));
+		content.addView(webView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+		setupWebView();
+
+		overlay = buildOverlay();
+		content.addView(overlay, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+		extraKeys = new ExtraKeysView(this, webView, this);
+		extraKeys.setVisibility(View.GONE);
+		root.addView(extraKeys, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+		webView.setModifiers(extraKeys);
+
+		ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+			imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime());
+			updateExtraKeys();
+			return insets;
+		});
+
+		setContentView(root);
+	}
+
+	private View buildOverlay() {
+		LinearLayout box = new LinearLayout(this);
+		box.setOrientation(LinearLayout.VERTICAL);
+		box.setGravity(Gravity.CENTER);
+		box.setBackgroundColor(getColor(R.color.background));
+		int padding = dp(32);
+		box.setPadding(padding, padding, padding, padding);
+
+		TextView title = new TextView(this);
+		title.setText(R.string.app_name);
+		title.setTextColor(Color.WHITE);
+		title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 28);
+		title.setGravity(Gravity.CENTER);
+		box.addView(title);
+
+		progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+		progress.setIndeterminate(true);
+		progress.setMax(100);
+		LinearLayout.LayoutParams progressParams = new LinearLayout.LayoutParams(dp(360), ViewGroup.LayoutParams.WRAP_CONTENT);
+		progressParams.topMargin = dp(24);
+		box.addView(progress, progressParams);
+
+		status = new TextView(this);
+		status.setTextColor(0xFFCCCCCC);
+		status.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+		status.setGravity(Gravity.CENTER);
+		LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+		statusParams.topMargin = dp(16);
+		box.addView(status, statusParams);
+
+		LinearLayout buttons = new LinearLayout(this);
+		buttons.setOrientation(LinearLayout.HORIZONTAL);
+		buttons.setGravity(Gravity.CENTER);
+		retryButton = new Button(this);
+		retryButton.setText(R.string.retry);
+		retryButton.setVisibility(View.GONE);
+		retryButton.setOnClickListener(v -> retry());
+		buttons.addView(retryButton);
+		logsButton = new Button(this);
+		logsButton.setText(R.string.show_logs);
+		logsButton.setVisibility(View.GONE);
+		logsButton.setOnClickListener(v -> showLogs());
+		buttons.addView(logsButton);
+		LinearLayout.LayoutParams buttonsParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+		buttonsParams.topMargin = dp(16);
+		box.addView(buttons, buttonsParams);
+
+		logView = new TextView(this);
+		logView.setTypeface(Typeface.MONOSPACE);
+		logView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+		logView.setTextColor(0xFFAAAAAA);
+		logView.setMovementMethod(new ScrollingMovementMethod());
+		logView.setVisibility(View.GONE);
+		logView.setTextIsSelectable(true);
+		LinearLayout.LayoutParams logParams = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
+		logParams.topMargin = dp(16);
+		box.addView(logView, logParams);
+		return box;
+	}
+
+	private void setupWebView() {
+		WebSettings settings = webView.getSettings();
+		settings.setJavaScriptEnabled(true);
+		settings.setDomStorageEnabled(true);
+		settings.setDatabaseEnabled(true);
+		settings.setMediaPlaybackRequiresUserGesture(false);
+		settings.setAllowFileAccess(false);
+		settings.setAllowContentAccess(false);
+		settings.setSupportZoom(false);
+		settings.setBuiltInZoomControls(false);
+		settings.setDisplayZoomControls(false);
+		settings.setUseWideViewPort(true);
+		settings.setLoadWithOverviewMode(false);
+		// VS Code has its own zoom (Ctrl +/-): the system font scale would break the layout
+		settings.setTextZoom(100);
+		settings.setJavaScriptCanOpenWindowsAutomatically(true);
+		settings.setSupportMultipleWindows(false);
+		settings.setOffscreenPreRaster(true);
+		settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+		// A desktop-like user agent: tablets get the full workbench, not a mobile layout
+		settings.setUserAgentString(settings.getUserAgentString().replace(" Mobile", "").replace("; wv)", ")"));
+
+		CookieManager.getInstance().setAcceptCookie(true);
+		CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
+		WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
+
+		webView.setFocusable(true);
+		webView.setFocusableInTouchMode(true);
+		webView.setOverScrollMode(View.OVER_SCROLL_NEVER);
+
+		webView.setWebViewClient(new WebViewClient() {
+			@Override
+			public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
+				return openExternallyIfNeeded(request.getUrl());
+			}
+
+			@Override
+			public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+				return WebviewContent.intercept(MainActivity.this, request.getUrl());
+			}
+
+			@Override
+			public void onPageFinished(WebView view, String url) {
+				if (bridge != null && !bridgeHasDocumentStartScript && isServerUrl(Uri.parse(url))) {
+					view.evaluateJavascript(bridge.script(), null);
+				}
+				if (isServerUrl(Uri.parse(url))) {
+					pageLoaded = true;
+					overlay.setVisibility(View.GONE);
+				}
+			}
+
+			@Override
+			public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
+				if (request.isForMainFrame()) {
+					Log.w(TAG, "Page error: " + error.getDescription());
+					pageLoaded = false;
+					showStatus(getString(R.string.starting_server), true);
+					view.postDelayed(() -> {
+						if (ServerService.getState() == ServerService.State.RUNNING && serverPort > 0) {
+							loadWorkbench(null);
+						}
+					}, 1500);
+				}
+			}
+
+			@Override
+			public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+				Log.e(TAG, "The WebView renderer is gone, restarting the activity");
+				recreate();
+				return true;
+			}
+		});
+
+		webView.setWebChromeClient(new WebChromeClient() {
+			@Override
+			public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+				if (fileChooserCallback != null) {
+					fileChooserCallback.onReceiveValue(null);
+				}
+				fileChooserCallback = callback;
+				Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+				intent.addCategory(Intent.CATEGORY_OPENABLE);
+				intent.setType("*/*");
+				intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE);
+				try {
+					startActivityForResult(intent, REQUEST_FILE_CHOOSER);
+				} catch (ActivityNotFoundException e) {
+					fileChooserCallback = null;
+					return false;
+				}
+				return true;
+			}
+
+			@Override
+			public boolean onConsoleMessage(ConsoleMessage message) {
+				if (BuildConfig.DEBUG || message.messageLevel() == ConsoleMessage.MessageLevel.ERROR) {
+					Log.d(TAG + ".Console", message.message() + " (" + message.sourceId() + ":" + message.lineNumber() + ")");
+				}
+				return true;
+			}
+		});
+
+		webView.setDownloadListener((url, userAgent, contentDisposition, mimeType, contentLength) -> {
+			String name = URLUtil.guessFileName(url, contentDisposition, mimeType);
+			if (url.startsWith("blob:") || url.startsWith("data:")) {
+				webView.evaluateJavascript("window.__vsdroidDownload && window.__vsdroidDownload(" + jsString(url) + ", " + jsString(name) + ")", null);
+				return;
+			}
+			try {
+				DownloadManager.Request request = new DownloadManager.Request(Uri.parse(url));
+				request.addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url));
+				request.addRequestHeader("User-Agent", userAgent);
+				request.setMimeType(mimeType);
+				request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+				request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name);
+				((DownloadManager) getSystemService(Context.DOWNLOAD_SERVICE)).enqueue(request);
+			} catch (Exception e) {
+				Toast.makeText(this, getString(R.string.download_failed, e.getMessage()), Toast.LENGTH_LONG).show();
+			}
+		});
+
+		// Webview content (markdown preview, extensions) is served locally, also when
+		// it is requested by the service worker of the webviews
+		if (WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE)
+			&& WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)) {
+			ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(new ServiceWorkerClientCompat() {
+				@Override
+				public WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {
+					return WebviewContent.intercept(MainActivity.this, request.getUrl());
+				}
+			});
+		}
+	}
+
+	private static String jsString(String value) {
+		return org.json.JSONObject.quote(value);
+	}
+
+	private boolean isServerUrl(Uri uri) {
+		String host = uri.getHost();
+		return serverPort > 0 && uri.getPort() == serverPort && ("127.0.0.1".equals(host) || "localhost".equals(host));
+	}
+
+	/** Links to other sites (and to other local servers) open in the browser. */
+	private boolean openExternallyIfNeeded(Uri uri) {
+		if (isServerUrl(uri)) {
+			return false;
+		}
+		String scheme = uri.getScheme();
+		if ("about".equals(scheme) || "javascript".equals(scheme) || "blob".equals(scheme) || "data".equals(scheme)) {
+			return false;
+		}
+		try {
+			startActivity(new Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+		} catch (ActivityNotFoundException e) {
+			Log.w(TAG, "No application for " + uri);
+		}
+		return true;
+	}
+
+	// --- Install and server -----------------------------------------------------------------
+
+	private void install() {
+		showStatus(getString(R.string.installing), true);
+		new Thread(() -> {
+			try {
+				boolean firstInstall = !BootstrapInstaller.isInstalled(this);
+				BootstrapInstaller.install(this, percent -> runOnUiThread(() -> {
+					if (firstInstall) {
+						progress.setIndeterminate(false);
+						progress.setProgress(percent);
+						status.setText(getString(R.string.installing_progress, percent));
+					}
+				}));
+				runOnUiThread(this::startServer);
+			} catch (Exception e) {
+				Log.e(TAG, "Installation failed", e);
+				runOnUiThread(() -> showError(getString(R.string.install_failed, e.getMessage()), true));
+			}
+		}, "install").start();
+	}
+
+	private void startServer() {
+		showStatus(getString(R.string.starting_server), true);
+		ServerService.addListener(this);
+		ServerService.start(this);
+	}
+
+	private void retry() {
+		retryButton.setVisibility(View.GONE);
+		logsButton.setVisibility(View.GONE);
+		logView.setVisibility(View.GONE);
+		install();
+	}
+
+	@Override
+	public void onServerStateChanged(ServerService.State state, int port, String token, int exitCode) {
+		switch (state) {
+			case RUNNING:
+				boolean changed = port != serverPort || !token.equals(serverToken);
+				serverPort = port;
+				serverToken = token;
+				if (bridge == null) {
+					bridge = new WebBridge(this, editable -> updateExtraKeys());
+					bridgeHasDocumentStartScript = bridge.install(webView, "http://127.0.0.1:" + port)
+						&& WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
+				}
+				if (!pageLoaded || changed || pendingFolder != null) {
+					loadWorkbench(pendingFolder);
+					pendingFolder = null;
+				}
+				break;
+			case STARTING:
+				if (!pageLoaded) {
+					showStatus(getString(R.string.starting_server), true);
+				}
+				break;
+			case FAILED:
+				pageLoaded = false;
+				showError(exitCode >= 0 ? getString(R.string.server_stopped, exitCode) : getString(R.string.server_failed), true);
+				break;
+			case STOPPED:
+				break;
+		}
+	}
+
+	private void loadWorkbench(String folder) {
+		StringBuilder url = new StringBuilder("http://127.0.0.1:").append(serverPort).append("/?tkn=").append(serverToken);
+		if (folder != null) {
+			try {
+				url.append("&folder=").append(URLEncoder.encode(folder, "UTF-8"));
+			} catch (Exception ignored) {
+				// UTF-8 is always supported
+			}
+		}
+		webView.loadUrl(url.toString());
+	}
+
+	/** Folder to open for "Open with VS Code" from a file manager. */
+	private static String folderFromIntent(Intent intent) {
+		if (intent == null || intent.getData() == null || !"file".equals(intent.getData().getScheme())) {
+			return null;
+		}
+		String path = intent.getData().getPath();
+		if (path == null) {
+			return null;
+		}
+		File file = new File(path);
+		return file.isDirectory() ? file.getAbsolutePath() : file.getParent();
+	}
+
+	private void showStatus(String message, boolean indeterminate) {
+		overlay.setVisibility(View.VISIBLE);
+		progress.setVisibility(View.VISIBLE);
+		progress.setIndeterminate(indeterminate);
+		status.setText(message);
+	}
+
+	private void showError(String message, boolean canRetry) {
+		overlay.setVisibility(View.VISIBLE);
+		progress.setVisibility(View.GONE);
+		status.setText(message);
+		retryButton.setVisibility(canRetry ? View.VISIBLE : View.GONE);
+		logsButton.setVisibility(canRetry ? View.VISIBLE : View.GONE);
+	}
+
+	private void showLogs() {
+		logView.setVisibility(View.VISIBLE);
+		logView.setText(tail(VsDroid.logFile(this), 32 * 1024));
+	}
+
+	private static String tail(File file, int maxBytes) {
+		if (!file.exists()) {
+			return "(no log)";
+		}
+		try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+			long start = Math.max(0, raf.length() - maxBytes);
+			raf.seek(start);
+			byte[] data = new byte[(int) (raf.length() - start)];
+			raf.readFully(data);
+			return new String(data, StandardCharsets.UTF_8);
+		} catch (Exception e) {
+			return e.toString();
+		}
+	}
+
+	// --- Keyboard, back button, fullscreen ---------------------------------------------------
+
+	private boolean hasHardwareKeyboard() {
+		Configuration config = getResources().getConfiguration();
+		return config.keyboard != Configuration.KEYBOARD_NOKEYS && config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO;
+	}
+
+	private void updateExtraKeys() {
+		if (extraKeys == null) {
+			return;
+		}
+		boolean show = imeVisible && !hasHardwareKeyboard() && overlay.getVisibility() != View.VISIBLE;
+		extraKeys.setVisibility(show ? View.VISIBLE : View.GONE);
+	}
+
+	@Override
+	public void onConfigurationChanged(Configuration newConfig) {
+		super.onConfigurationChanged(newConfig);
+		updateExtraKeys();
+	}
+
+	@Override
+	public void hideKeyboard() {
+		InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+		imm.hideSoftInputFromWindow(webView.getWindowToken(), 0);
+	}
+
+	@Override
+	@SuppressWarnings("deprecation")
+	public void toggleFullscreen() {
+		fullscreen = !fullscreen;
+		View decor = getWindow().getDecorView();
+		if (fullscreen) {
+			decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+				| View.SYSTEM_UI_FLAG_FULLSCREEN
+				| View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+				| View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+			getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+		} else {
+			decor.setSystemUiVisibility(View.SYSTEM_UI_FLAG_VISIBLE);
+			getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+		}
+	}
+
+	@Override
+	public boolean dispatchKeyEvent(KeyEvent event) {
+		// F11 toggles the full screen like on desktop
+		if (event.getKeyCode() == KeyEvent.KEYCODE_F11 && event.getAction() == KeyEvent.ACTION_UP) {
+			toggleFullscreen();
+			return true;
+		}
+		return super.dispatchKeyEvent(event);
+	}
+
+	@Override
+	@SuppressWarnings("deprecation")
+	public void onBackPressed() {
+		if (overlay.getVisibility() == View.VISIBLE || !pageLoaded) {
+			super.onBackPressed();
+			return;
+		}
+		// Back closes menus, dialogs, the find widget... like Escape. Twice to leave.
+		long now = SystemClock.uptimeMillis();
+		if (now - lastBackPress < 1500) {
+			moveTaskToBack(true);
+			return;
+		}
+		lastBackPress = now;
+		webView.sendKey(KeyEvent.KEYCODE_ESCAPE, 0);
+		Toast.makeText(this, R.string.press_back_again, Toast.LENGTH_SHORT).show();
+	}
+
+	// --- Permissions and activity results -------------------------------------------------
+
+	private void requestStoragePermission() {
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+			&& checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+			&& !getPreferences(MODE_PRIVATE).getBoolean("storageAsked", false)) {
+			getPreferences(MODE_PRIVATE).edit().putBoolean("storageAsked", true).apply();
+			Toast.makeText(this, R.string.storage_permission, Toast.LENGTH_LONG).show();
+			requestPermissions(new String[] { Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE }, REQUEST_STORAGE);
+		}
+	}
+
+	@Override
+	protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+		super.onActivityResult(requestCode, resultCode, data);
+		if (requestCode == REQUEST_FILE_CHOOSER && fileChooserCallback != null) {
+			Uri[] result = null;
+			if (resultCode == RESULT_OK && data != null) {
+				if (data.getClipData() != null) {
+					result = new Uri[data.getClipData().getItemCount()];
+					for (int i = 0; i < result.length; i++) {
+						result[i] = data.getClipData().getItemAt(i).getUri();
+					}
+				} else if (data.getData() != null) {
+					result = new Uri[] { data.getData() };
+				}
+			}
+			fileChooserCallback.onReceiveValue(result);
+			fileChooserCallback = null;
+		}
+	}
+
+	private int dp(int value) {
+		return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, getResources().getDisplayMetrics()));
+	}
+}
