@@ -24,6 +24,15 @@ const timestampRegex = /^\[\d{2}:\d{2}:\d{2}\]\s*/;
  */
 const ts7TscPath = path.join(path.dirname(createRequire(import.meta.url).resolve('@typescript/native/package.json')), 'bin', 'tsc');
 
+/**
+ * On Android (builds in Termux, see android/README.md), the native compiler can't run:
+ * at startup it calls fanotify_init, which the seccomp filter of Android apps kills with
+ * SIGSYS. Use the JavaScript TypeScript 6 compiler of the repository root instead (the
+ * `typescript` dependency), or set VSCODE_BUILD_TSC=tsc6 to do so on other platforms.
+ */
+const useTs6 = (process.platform as string) === 'android' || process.env['VSCODE_BUILD_TSC'] === 'tsc6';
+const ts6TscPath = path.join(path.dirname(createRequire(import.meta.url).resolve('typescript/package.json')), 'lib', 'tsc.js');
+
 export function spawnTsgo(projectPath: string, config: { taskName: string; noEmit?: boolean }, onComplete?: () => Promise<void> | void): Promise<void> {
 	function runReporter(output: string) {
 		const lines = (output || '').split('\n');
@@ -34,11 +43,15 @@ export function spawnTsgo(projectPath: string, config: { taskName: string; noEmi
 		}
 	}
 
-	const args = [ts7TscPath, '--project', projectPath, '--pretty', 'false', '--incremental'];
+	const args = [useTs6 ? ts6TscPath : ts7TscPath, '--project', projectPath, '--pretty', 'false', '--incremental'];
 	if (config.noEmit) {
 		// Emitting builds delete their build info before compiling, so concurrent type checks need a separate cache.
 		const tsBuildInfoFile = path.join(path.dirname(projectPath), `${path.basename(projectPath, '.json')}.typecheck.tsbuildinfo`);
 		args.push('--noEmit', '--tsBuildInfoFile', tsBuildInfoFile);
+		if (useTs6) {
+			// TypeScript 7 accepts imports of .tsx files (extensions/copilot) without this option
+			args.push('--allowImportingTsExtensions');
+		}
 	} else {
 		args.push('--sourceMap', '--inlineSources');
 	}
