@@ -12,7 +12,9 @@ const outDir = path.join(import.meta.dirname, 'dist');
 
 const isWindows = process.platform === 'win32';
 const isMacOS = process.platform === 'darwin';
-const isLinux = !isWindows && !isMacOS;
+// Builds for Android (in Termux) ship no native MSAL runtime: its Linux binaries need glibc
+const isAndroid = (process.platform as string) === 'android';
+const isLinux = !isWindows && !isMacOS && !isAndroid;
 
 const windowsArches = ['x64'];
 const linuxArches = ['x64'];
@@ -22,6 +24,7 @@ switch (process.platform) {
 	case 'win32': platformFolder = 'windows'; break;
 	case 'darwin': platformFolder = 'macos'; break;
 	case 'linux': platformFolder = 'linux'; break;
+	case 'android': platformFolder = 'linux'; break;
 	default: throw new Error(`Unsupported platform: ${process.platform}`);
 }
 
