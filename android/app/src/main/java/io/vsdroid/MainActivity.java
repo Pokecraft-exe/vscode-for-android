@@ -25,6 +25,7 @@ import android.text.method.ScrollingMovementMethod;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -561,7 +562,32 @@ public final class MainActivity extends Activity implements ServerService.Listen
 			toggleFullscreen();
 			return true;
 		}
-		return super.dispatchKeyEvent(event);
+		return super.dispatchKeyEvent(shortcutByLetter(event));
+	}
+
+	/**
+	 * VS Code reads the shortcuts from the position of the keys, with the US layout (set in
+	 * the machine settings: the web workbench can't read the layout of Android). Shortcuts of
+	 * physical keyboards with another layout (AZERTY, QWERTZ...) are sent as the key of the
+	 * same letter on a US keyboard, so that Ctrl + the key labeled A is Ctrl+A, like the
+	 * shortcuts of the on-screen keyboard (see VsWebView#sendCharacter).
+	 */
+	private static KeyEvent shortcutByLetter(KeyEvent event) {
+		int modifiers = KeyEvent.META_CTRL_ON | KeyEvent.META_ALT_ON | KeyEvent.META_META_ON;
+		if ((event.getMetaState() & modifiers) == 0 || event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD) {
+			return event;
+		}
+		int character = event.getUnicodeChar(0);
+		if (character < 'a' || character > 'z') {
+			return event;
+		}
+		int keyCode = KeyEvent.KEYCODE_A + (character - 'a');
+		if (keyCode == event.getKeyCode()) {
+			return event;
+		}
+		// No scan code: the browser takes the key position from the key code
+		return new KeyEvent(event.getDownTime(), event.getEventTime(), event.getAction(), keyCode, event.getRepeatCount(),
+			event.getMetaState(), event.getDeviceId(), 0, event.getFlags(), event.getSource());
 	}
 
 	@Override

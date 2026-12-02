@@ -298,6 +298,9 @@ public final class BootstrapInstaller {
 			profiles.put("sh", new org.json.JSONObject().put("path", "/system/bin/sh").put("icon", "terminal"));
 			settings.put("terminal.integrated.profiles.linux", profiles);
 			settings.put("git.path", VsDroid.nativeExecutable(context, "libtermuxgit.so").getAbsolutePath());
+			// The app sends the shortcuts as the keys of a US keyboard (MainActivity#shortcutByLetter):
+			// the web workbench would otherwise guess the layout from the language of the device
+			settings.put("keyboard.layout", "us");
 
 			putIfMissing(settings, "terminal.integrated.defaultProfile.linux", "Termux");
 			putIfMissing(settings, "terminal.integrated.fontSize", 15);
