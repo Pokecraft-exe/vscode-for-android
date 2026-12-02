@@ -25,10 +25,9 @@ fi
 if [ "$IS_TERMUX" = 1 ]; then
 	# Android's SELinux policy forbids hard links in app data (link() fails with EACCES),
 	# and pnpm imports packages from its store with hard links by default: copy instead.
-	# Environment variables, so that the nested installs of build/npm/postinstall.ts and
-	# of the remote/ folder use it too.
-	export pnpm_config_package_import_method=copy
-	export PNPM_CONFIG_PACKAGE_IMPORT_METHOD=copy
+	# An environment variable, so that the nested installs of build/npm/postinstall.ts use
+	# it too (pnpm reads the npm_config_* variables, not pnpm_config_*).
+	export npm_config_package_import_method=copy
 fi
 
 case "$(uname -m)" in

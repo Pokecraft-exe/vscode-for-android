@@ -99,18 +99,25 @@ add_build_tools_to_path
 ensure_pnpm() {
 	local version
 	version="$(node -p "require('$ROOT/package.json').packageManager.split('@')[1].split('+')[0]")"
-	if command -v pnpm >/dev/null 2>&1 && [ "$(pnpm --version 2>/dev/null)" = "$version" ]; then
-		return 0
+	local dir="$BUILD_DIR/tools"
+	# node-gyp for the install scripts of native modules (pnpm does not provide it)
+	if ! command -v node-gyp >/dev/null 2>&1 && [ ! -x "$dir/node_modules/.bin/node-gyp" ]; then
+		log "Installing node-gyp in $dir..."
+		mkdir -p "$dir"
+		env -u npm_config_package_import_method npm install --prefix "$dir" --no-save --no-audit --no-fund node-gyp@11 >/dev/null
 	fi
-	local dir="$BUILD_DIR/pnpm-$version"
-	if [ ! -x "$dir/node_modules/.bin/pnpm" ]; then
+	if ! { command -v pnpm >/dev/null 2>&1 && [ "$(pnpm --version 2>/dev/null)" = "$version" ]; } \
+		&& [ "$("$dir/node_modules/.bin/pnpm" --version 2>/dev/null)" != "$version" ]; then
 		log "Installing pnpm $version in $dir..."
 		mkdir -p "$dir"
-		npm install --prefix "$dir" --no-save --no-audit --no-fund "pnpm@$version" >/dev/null
+		env -u npm_config_package_import_method npm install --prefix "$dir" --no-save --no-audit --no-fund "pnpm@$version" >/dev/null 2>&1
 	fi
-	export PATH="$dir/node_modules/.bin:$PATH"
+	case ":$PATH:" in
+		*":$dir/node_modules/.bin:"*) ;;
+		*) export PATH="$dir/node_modules/.bin:$PATH" ;;
+	esac
 	hash -r
-	command -v pnpm >/dev/null 2>&1 || die "Could not install pnpm $version"
+	[ "$(pnpm --version 2>/dev/null)" = "$version" ] || die "Could not install pnpm $version"
 }
 
 pnpm_cmd() {
@@ -170,14 +177,26 @@ step_deps() {
 	cd "$ROOT"
 	if [ "$IS_TERMUX" = 1 ]; then
 		# The desktop (Electron) native modules can't be built in Termux and are not
-		# needed for the server: skip the scripts of the root and run the postinstall
-		# script, which installs the other roots (build/, remote/, extensions/...).
+		# needed for the server: skip the scripts of the root, including its postinstall.
 		export ELECTRON_SKIP_BINARY_DOWNLOAD=1 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 PUPPETEER_SKIP_DOWNLOAD=1
 		export VSCODE_SEQUENTIAL_NATIVE_INSTALLS=1
 		pnpm_cmd install --ignore-scripts
 		ensure_pnpm
-		node build/npm/postinstall.ts
+		# The other install roots, like build/npm/postinstall.ts does (see separateRoots in
+		# build/npm/dirs.ts), but without their install scripts: they download binaries that
+		# don't exist for Android (@vscode/vsce-sign...) or build native modules for Termux,
+		# which the server doesn't use (the 'modules' step builds them for Android).
+		# pnpm only honors --ignore-scripts on the command line here, not as a variable.
+		local dir
+		for dir in build remote; do
+			log "Installing the dependencies of $dir/..."
+			(cd "$dir" && pnpm_cmd install --ignore-scripts)
+		done
+		# Generates files that the build of the Copilot extension needs (tokenizers, wasm)
+		log "Running the postinstall script of the Copilot extension..."
+		(cd extensions/copilot && pnpm run postinstall) || warn "The postinstall script of extensions/copilot failed"
 	else
+		ensure_pnpm
 		pnpm_cmd install
 	fi
 }
