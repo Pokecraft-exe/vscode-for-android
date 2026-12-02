@@ -72,6 +72,12 @@ export function spawnTsgo(projectPath: string, config: { taskName: string; noEmi
 			if (code === 0) {
 				Promise.resolve().then(() => onComplete?.()).then(() => resolve(), reject);
 			} else {
+				if (!lines.some(line => /error \w+:/.test(line))) {
+					// Not a compilation error (for example tsgo could not start): show its output
+					for (const line of lines) {
+						fancyLog(ansiColors.red(line));
+					}
+				}
 				reject(new Error(`tsgo exited with code ${code ?? 'unknown'}`));
 			}
 		});

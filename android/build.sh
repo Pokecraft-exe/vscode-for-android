@@ -194,6 +194,8 @@ step_deps() {
 			log "Installing the dependencies of $dir/..."
 			(cd "$dir" && pnpm_cmd install --ignore-scripts)
 		done
+		# Native build tools without an android package (TypeScript 7)
+		node "$SCRIPT_DIR/scripts/termux-shims.mjs" "$ROOT" "$HOST_ARCH"
 		# Generates files that the build of the Copilot extension needs (tokenizers, wasm)
 		log "Running the postinstall script of the Copilot extension..."
 		(cd extensions/copilot && pnpm run postinstall) || warn "The postinstall script of extensions/copilot failed"
@@ -373,6 +375,10 @@ step_modules() {
 step_server() {
 	[ -d "$(remote_modules_cache)" ] || die "Run the 'modules' step first."
 	cd "$ROOT"
+	if [ "$IS_TERMUX" = 1 ]; then
+		# Native build tools without an android package (TypeScript 7)
+		node "$SCRIPT_DIR/scripts/termux-shims.mjs" "$ROOT" "$HOST_ARCH"
+	fi
 	local task="vscode-reh-web-android-$ARCH"
 	[ "$MINIFY" = 1 ] && task="$task-min"
 	trap swap_out_android_modules EXIT
