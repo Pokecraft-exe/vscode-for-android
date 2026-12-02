@@ -131,6 +131,11 @@ Les modules natifs de l'application de bureau (Electron) ne sont pas compilés :
 pas au serveur. Comptez plusieurs Go de RAM (8 Go conseillés) et de la patience pour l'étape
 `server` sur tablette.
 
+En cas d'échec, relancez simplement la même commande : les étapes déjà faites sont reprises.
+Android interdit les liens durs dans les données des applications : dans Termux, le script force
+pnpm à copier les paquets (`package-import-method=copy`) au lieu de les lier, ce qui prend plus
+de place et de temps.
+
 ### Signature
 
 Sans configuration, l'APK *release* est signé avec la clé de débogage. Pour votre propre clé,

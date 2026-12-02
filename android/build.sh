@@ -95,6 +95,11 @@ mkdir -p "$BUILD_DIR"
 add_build_tools_to_path
 
 pnpm_cmd() {
+	if [ "$IS_TERMUX" = 1 ] && [ "${1:-}" = install ]; then
+		# No hard links on Android (see scripts/common.sh)
+		shift
+		set -- install --package-import-method=copy "$@"
+	fi
 	if command -v pnpm >/dev/null 2>&1; then
 		pnpm "$@"
 	else
