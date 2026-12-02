@@ -58,6 +58,24 @@ souvent installer l'outil équivalent via les paquets Termux (voir `VSDROID_EXTR
 
 ## Compiler
 
+### Compilation reprenable (recommandé)
+
+```bash
+cd android
+make            # relancez « make » après une erreur : les étapes terminées ne sont pas refaites
+make status     # étapes terminées
+```
+
+Sur tablette, une étape peut échouer faute de mémoire : il suffit de relancer `make`, qui reprend
+à l'étape qui a échoué. L'étape `server` est découpée en trois phases (extensions, bundle esbuild,
+empaquetage) pour ne pas tout refaire. `make redo-<étape>` refait une étape et les suivantes,
+`make assume-<étape>` marque comme faites les étapes jusqu'à `<étape>` (par exemple après les avoir
+faites avec `build.sh`), `make MINIFY=0` construit un serveur non minifié (moins de mémoire).
+Relancer ne suffit pas si une seule phase demande plus de mémoire que la tablette n'en a : dans ce
+cas, fermez les autres applications, ou utilisez `MINIFY=0`.
+
+### Avec build.sh
+
 Toutes les étapes passent par un seul script, identique sur PC et sur Termux :
 
 ```bash
@@ -73,7 +91,7 @@ L'APK est produit dans `.build/android/out/`. Les étapes peuvent être lancées
 | `deps` | `pnpm install` du dépôt |
 | `prefix` | Télécharge Node.js, bash, git… (paquets Termux) et les reloge pour l'application |
 | `modules` | Compile les modules natifs du serveur (node-pty, spdlog, @parcel/watcher, sqlite3…) pour Android, alignés sur 16 Ko (Android 15+) |
-| `server` | Compile le serveur VS Code + client web (`gulp vscode-reh-web-android-<arch>-min`) |
+| `server` | Compile le serveur VS Code + client web, en trois phases lançables séparément : `server-extensions`, `server-bundle`, `server-package` |
 | `bootstrap` | Assemble `bootstrap-<arch>.zip` (préfixe + serveur) |
 | `apk` | Construit l'APK **sans Gradle** : aapt2 → javac → d8 → zip → zipalign → apksigner ([`scripts/build-apk.sh`](scripts/build-apk.sh)) |
 
@@ -143,7 +161,8 @@ attendez ou fournissez un jeton (sans aucune permission particulière) :
 
 La compilation utilise beaucoup de mémoire. Dans Termux, TypeScript 6 remplace TypeScript 7
 (dont le binaire natif est tué par Android) et chaque compilation peut utiliser jusqu'à 4 Go
-(`VSCODE_BUILD_TSC_MEMORY=<Mo>` pour changer cette limite). Fermez les autres applications pendant
+(`VSCODE_BUILD_TSC_MEMORY=<Mo>` pour changer cette limite) ; les autres processus Node.js du
+build (dont esbuild) sont limités à 6 Go (`VSDROID_NODE_MEMORY=<Mo>`). Fermez les autres applications pendant
 l'étape `server`, ou utilisez `--no-minify`.
 
 ### Signature

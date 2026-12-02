@@ -16,7 +16,9 @@
 #   deps       Installs the dependencies of the repository (pnpm install)
 #   prefix     Downloads Node.js, bash, git... (Termux packages) for the app's prefix
 #   modules    Builds the native modules of the server (node-pty, spdlog...) for Android
-#   server     Builds the VS Code server with the web client (reh-web) for Android
+#   server     Builds the VS Code server with the web client (reh-web) for Android, in
+#              three phases that can also be run alone: server-extensions (built-in
+#              extensions), server-bundle (esbuild) and server-package
 #   bootstrap  Packs the prefix and the server into the archive that the app installs
 #   apk        Builds the APK without Gradle (aapt2, javac, d8, apksigner: see
 #              scripts/build-apk.sh), or with Gradle with --gradle
@@ -34,6 +36,7 @@
 #   ANDROID_NDK_HOME          Android NDK (PC only; default: the NDK installed by the "sdk" step)
 #   VSDROID_EXTRA_PACKAGES    More Termux packages for the prefix (e.g. "python clang make")
 #   ACCEPT_ANDROID_SDK_LICENSE=1  Accepts the Android SDK license without asking
+#   VSDROID_NODE_MEMORY       Heap limit in MB of the Node.js processes of the server build (6144)
 #   GITHUB_TOKEN              GitHub token for the 'server' step, which downloads the built-in
 #                             extensions (js-debug...) with the GitHub API (60 requests/hour
 #                             without a token)
@@ -58,13 +61,13 @@ while [ $# -gt 0 ]; do
 		--debug) BUILD_TYPE=debug; shift ;;
 		--no-minify) MINIFY=0; shift ;;
 		--gradle) USE_GRADLE=1; shift ;;
-		-h|--help) sed -n '7,40p' "$0"; exit 0 ;;
+		-h|--help) sed -n '7,44p' "$0"; exit 0 ;;
 		all) STEPS+=(sdk deps prefix modules server bootstrap apk); shift ;;
-		sdk|deps|prefix|modules|server|bootstrap|apk) STEPS+=("$1"); shift ;;
+		sdk|deps|prefix|modules|server|server-extensions|server-bundle|server-package|bootstrap|apk) STEPS+=("$1"); shift ;;
 		*) die "Unknown argument: $1 (see --help)" ;;
 	esac
 done
-[ ${#STEPS[@]} -gt 0 ] || { sed -n '7,40p' "$0"; exit 1; }
+[ ${#STEPS[@]} -gt 0 ] || { sed -n '7,44p' "$0"; exit 1; }
 
 if [ -z "$ARCH" ]; then
 	if [ "$IS_TERMUX" = 1 ]; then ARCH="$HOST_ARCH"; else ARCH=arm64; fi
@@ -372,23 +375,47 @@ step_modules() {
 
 # --- server ------------------------------------------------------------------------------
 
-step_server() {
+# Runs a gulp task of the server build with the Android native modules in remote/
+run_server_gulp() {
 	[ -d "$(remote_modules_cache)" ] || die "Run the 'modules' step first."
 	cd "$ROOT"
 	if [ "$IS_TERMUX" = 1 ]; then
 		# Native build tools without an android package (TypeScript 7)
 		node "$SCRIPT_DIR/scripts/termux-shims.mjs" "$ROOT" "$HOST_ARCH"
 	fi
-	local task="vscode-reh-web-android-$ARCH"
-	[ "$MINIFY" = 1 ] && task="$task-min"
+	# Every Node.js process of the build (esbuild bundles, compilers...) gets this heap
+	# limit, not only gulp: Node.js' default is about 1 GB on a tablet
+	export NODE_OPTIONS="${NODE_OPTIONS:-} --max-old-space-size=${VSDROID_NODE_MEMORY:-6144}"
 	trap swap_out_android_modules EXIT
 	swap_in_android_modules
-	log "Building the server ($task)..."
-	pnpm_cmd run gulp "$task"
+	log "Running gulp $1 (heap limit ${VSDROID_NODE_MEMORY:-6144} MB, VSDROID_NODE_MEMORY to change it)..."
+	pnpm_cmd run gulp "$1"
 	swap_out_android_modules
 	trap - EXIT
+}
+
+server_task_prefix() { echo "vscode-reh-web-android-$ARCH"; }
+server_min_suffix() { [ "$MINIFY" = 1 ] && echo "-min" || true; }
+
+# The server build in three phases, which can be run (and rerun) separately
+step_server-extensions() {
+	run_server_gulp "$(server_task_prefix)-extensions"
+}
+
+step_server-bundle() {
+	run_server_gulp "$(server_task_prefix)$(server_min_suffix)-bundle"
+}
+
+step_server-package() {
+	run_server_gulp "$(server_task_prefix)$(server_min_suffix)-ci"
 	[ -f "$SERVER_DIR/out/server-main.js" ] || die "The server build did not produce $SERVER_DIR/out/server-main.js"
 	log "Server ready in $SERVER_DIR"
+}
+
+step_server() {
+	step_server-extensions
+	step_server-bundle
+	step_server-package
 }
 
 # --- bootstrap ---------------------------------------------------------------------------

@@ -643,6 +643,27 @@ function androidRipgrepTask(arch: string, destinationFolderName: string) {
 				serverTaskCI
 			));
 			task.task(serverTask);
+
+			if (platform === 'android' && type === 'reh-web') {
+				// The same build in phases that android/build.sh (and android/Makefile) run one
+				// at a time, so that a build in Termux that runs out of memory resumes from the
+				// phase that failed instead of starting over.
+				const prefix = `vscode-${type}${dashed(platform)}${dashed(arch)}`;
+				task.task(task.define(`${prefix}-extensions`, task.series(
+					copyCodiconsTask,
+					compileApiProposalNamesTask,
+					cleanExtensionsBuildTask,
+					compileNonNativeExtensionsBuildTask,
+					compileCopilotExtensionBuildTask,
+					compileExtensionMediaBuildTask
+				)));
+				task.task(task.define(`${prefix}${dashed(minified)}-bundle`, task.series(
+					copyCodiconsTask,
+					compileApiProposalNamesTask,
+					writeISODate('out-build'),
+					minified ? esbuildBundleMinTask : esbuildBundleTask
+				)));
+			}
 		});
 	});
 });
