@@ -96,6 +96,7 @@ export function getDefaultUserDataPath(productName: string): string {
 			appDataPath = join(homedir(), 'Library', 'Application Support');
 			break;
 		case 'linux':
+		case 'android': // the server of the Android app (see android/README.md)
 			appDataPath = process.env['XDG_CONFIG_HOME'] || join(homedir(), '.config');
 			break;
 		default:
