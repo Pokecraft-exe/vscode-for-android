@@ -1,0 +1,285 @@
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
+
+package io.vsdroid;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
+import android.system.Os;
+import android.util.Base64;
+import android.util.Log;
+import android.widget.Toast;
+
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.KeyPair;
+import java.security.KeyPairGenerator;
+import java.security.interfaces.RSAPublicKey;
+
+/**
+ * Runs the terminal of VS Code in Termux, when it is installed.
+ *
+ * Android apps can't execute each other's programs, so the "Termux" terminal profile
+ * ($PREFIX/bin/termux-shell) connects with SSH to the SSH server of Termux on 127.0.0.1:8022,
+ * with a key of this app. The app:
+ * - offers to install Termux when it is missing;
+ * - gives the command that sets Termux up once (SSH server, key, external apps);
+ * - then starts the SSH server of Termux on each launch, with the RUN_COMMAND intent.
+ * When Termux can't be reached, termux-shell falls back to the local bash of the app.
+ */
+final class TermuxBridge {
+
+	static final String TERMUX_PACKAGE = "com.termux";
+	static final int SSH_PORT = 8022;
+	private static final String PERMISSION_RUN_COMMAND = "com.termux.permission.RUN_COMMAND";
+	private static final String TERMUX_BASH = "/data/data/com.termux/files/usr/bin/bash";
+	private static final String INSTALL_URL = "https://f-droid.org/packages/com.termux/";
+	private static final String TAG = "VsDroid.Termux";
+
+	private final Activity activity;
+	private final SharedPreferences prefs;
+
+	TermuxBridge(Activity activity) {
+		this.activity = activity;
+		this.prefs = activity.getSharedPreferences("termux", Context.MODE_PRIVATE);
+	}
+
+	static boolean isInstalled(Context context) {
+		try {
+			context.getPackageManager().getPackageInfo(TERMUX_PACKAGE, 0);
+			return true;
+		} catch (PackageManager.NameNotFoundException e) {
+			return false;
+		}
+	}
+
+	private static File sshDir(Context context) {
+		return new File(VsDroid.home(context), ".ssh");
+	}
+
+	static File privateKey(Context context) {
+		return new File(sshDir(context), "termux_rsa");
+	}
+
+	private static File publicKey(Context context) {
+		return new File(sshDir(context), "termux_rsa.pub");
+	}
+
+	/** Called once the server runs: offers to install or set up Termux, or starts its SSH server. */
+	void onAppStarted(int requestCode) {
+		if (prefs.getBoolean("disabled", false)) {
+			return;
+		}
+		if (!isInstalled(activity)) {
+			if (!prefs.getBoolean("installAsked", false)) {
+				askToInstall();
+			}
+			return;
+		}
+		String publicKey;
+		try {
+			publicKey = ensureKey(activity);
+		} catch (Exception e) {
+			Log.e(TAG, "Could not create the SSH key", e);
+			return;
+		}
+		if (Build.VERSION.SDK_INT >= 23 && activity.checkSelfPermission(PERMISSION_RUN_COMMAND) != PackageManager.PERMISSION_GRANTED
+			&& !prefs.getBoolean("permissionAsked", false)) {
+			prefs.edit().putBoolean("permissionAsked", true).apply();
+			activity.requestPermissions(new String[] { PERMISSION_RUN_COMMAND }, requestCode);
+		}
+		if (!prefs.getBoolean("setupShown", false)) {
+			showSetup(publicKey);
+		} else {
+			startSshServer(publicKey);
+		}
+	}
+
+	private void askToInstall() {
+		new AlertDialog.Builder(activity)
+			.setTitle(R.string.termux_install_title)
+			.setMessage(R.string.termux_install_message)
+			.setPositiveButton(R.string.termux_install, (d, w) -> {
+				prefs.edit().putBoolean("installAsked", true).apply();
+				openUrl(INSTALL_URL);
+			})
+			.setNeutralButton(R.string.termux_never, (d, w) -> prefs.edit().putBoolean("disabled", true).apply())
+			.setNegativeButton(R.string.termux_later, (d, w) -> { })
+			.show();
+	}
+
+	/** The command to run once in Termux: SSH server, key of this app, external apps. */
+	static String setupCommand(String publicKey) {
+		return "mkdir -p ~/.termux ~/.ssh"
+			+ " && (grep -q '^allow-external-apps *= *true' ~/.termux/termux.properties 2>/dev/null"
+			+ " || echo 'allow-external-apps = true' >> ~/.termux/termux.properties)"
+			+ " && (grep -qF '" + publicKey + "' ~/.ssh/authorized_keys 2>/dev/null"
+			+ " || echo '" + publicKey + "' >> ~/.ssh/authorized_keys)"
+			+ " && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys"
+			+ " && (command -v sshd >/dev/null || pkg install -y openssh)"
+			+ " && termux-reload-settings"
+			+ " && (pgrep -x sshd >/dev/null || sshd -o ListenAddress=127.0.0.1 -p " + SSH_PORT + ")"
+			+ " && echo 'VS Code: Termux is ready'";
+	}
+
+	private void showSetup(String publicKey) {
+		String command = setupCommand(publicKey);
+		new AlertDialog.Builder(activity)
+			.setTitle(R.string.termux_setup_title)
+			.setMessage(activity.getString(R.string.termux_setup_message))
+			.setPositiveButton(R.string.termux_setup_copy_open, (d, w) -> {
+				prefs.edit().putBoolean("setupShown", true).apply();
+				ClipboardManager clipboard = (ClipboardManager) activity.getSystemService(Context.CLIPBOARD_SERVICE);
+				clipboard.setPrimaryClip(ClipData.newPlainText("Termux", command));
+				Toast.makeText(activity, R.string.termux_setup_copied, Toast.LENGTH_LONG).show();
+				Intent launch = activity.getPackageManager().getLaunchIntentForPackage(TERMUX_PACKAGE);
+				if (launch != null) {
+					activity.startActivity(launch);
+				}
+			})
+			.setNeutralButton(R.string.termux_never, (d, w) -> prefs.edit().putBoolean("disabled", true).apply())
+			.setNegativeButton(R.string.termux_later, (d, w) -> { })
+			.show();
+	}
+
+	/**
+	 * Starts the SSH server of Termux (and authorizes the key again, in case it was
+	 * removed) with the RUN_COMMAND intent. Needs the RUN_COMMAND permission, and
+	 * allow-external-apps in Termux (set by the setup command).
+	 */
+	void startSshServer(String publicKey) {
+		if (Build.VERSION.SDK_INT >= 23 && activity.checkSelfPermission(PERMISSION_RUN_COMMAND) != PackageManager.PERMISSION_GRANTED) {
+			return;
+		}
+		String script = "mkdir -p ~/.ssh"
+			+ "; grep -qF '" + publicKey + "' ~/.ssh/authorized_keys 2>/dev/null || echo '" + publicKey + "' >> ~/.ssh/authorized_keys"
+			+ "; command -v sshd >/dev/null || pkg install -y openssh"
+			+ "; pgrep -x sshd >/dev/null || sshd -o ListenAddress=127.0.0.1 -p " + SSH_PORT;
+		Intent intent = new Intent()
+			.setClassName(TERMUX_PACKAGE, "com.termux.app.RunCommandService")
+			.setAction("com.termux.RUN_COMMAND")
+			.putExtra("com.termux.RUN_COMMAND_PATH", TERMUX_BASH)
+			.putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[] { "-c", script })
+			.putExtra("com.termux.RUN_COMMAND_BACKGROUND", true);
+		try {
+			activity.startService(intent);
+		} catch (Exception e) {
+			Log.w(TAG, "Could not start the SSH server of Termux", e);
+		}
+	}
+
+	private void openUrl(String url) {
+		try {
+			activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+		} catch (Exception e) {
+			Log.w(TAG, "Could not open " + url, e);
+		}
+	}
+
+	/** Creates the SSH key of the app if needed. Returns the public key (OpenSSH format). */
+	static synchronized String ensureKey(Context context) throws Exception {
+		File priv = privateKey(context);
+		File pub = publicKey(context);
+		if (priv.exists() && pub.exists()) {
+			return readFile(pub).trim();
+		}
+		File dir = sshDir(context);
+		if (!dir.isDirectory() && !dir.mkdirs()) {
+			throw new IOException("Could not create " + dir);
+		}
+		Os.chmod(dir.getAbsolutePath(), 0700);
+
+		KeyPairGenerator generator = KeyPairGenerator.getInstance("RSA");
+		generator.initialize(3072);
+		KeyPair pair = generator.generateKeyPair();
+
+		// PKCS#8 PEM: read by OpenSSH (built with OpenSSL)
+		String pem = "-----BEGIN PRIVATE KEY-----\n"
+			+ Base64.encodeToString(pair.getPrivate().getEncoded(), Base64.DEFAULT)
+			+ "-----END PRIVATE KEY-----\n";
+		writeFile(priv, pem);
+		Os.chmod(priv.getAbsolutePath(), 0600);
+
+		RSAPublicKey rsa = (RSAPublicKey) pair.getPublic();
+		ByteArrayOutputStream blob = new ByteArrayOutputStream();
+		DataOutputStream out = new DataOutputStream(blob);
+		writeSshString(out, "ssh-rsa".getBytes(StandardCharsets.US_ASCII));
+		writeSshString(out, rsa.getPublicExponent().toByteArray());
+		writeSshString(out, rsa.getModulus().toByteArray());
+		String publicKey = "ssh-rsa " + Base64.encodeToString(blob.toByteArray(), Base64.NO_WRAP) + " vscode-android";
+		writeFile(pub, publicKey + "\n");
+		return publicKey;
+	}
+
+	private static void writeSshString(DataOutputStream out, byte[] data) throws IOException {
+		out.writeInt(data.length);
+		out.write(data);
+	}
+
+	/**
+	 * The shell of the "Termux" terminal profile: SSH to Termux, in the same folder when it
+	 * is in the shared storage (Termux can't see the files of this app), or the local bash.
+	 */
+	static void writeShellScript(Context context) throws IOException {
+		File prefix = VsDroid.prefix(context);
+		File home = VsDroid.home(context);
+		String fallback = context.getString(R.string.termux_unreachable);
+		String script = "#!/system/bin/sh\n"
+			+ "# Terminal of VS Code in Termux (written by the app, see TermuxBridge.java)\n"
+			+ "KEY=\"$HOME/.ssh/termux_rsa\"\n"
+			+ "set -- -i \"$KEY\" -p " + SSH_PORT + " -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
+			+ " -o UserKnownHostsFile=\"$HOME/.ssh/termux_known_hosts\" -o LogLevel=ERROR -o ServerAliveInterval=30\n"
+			+ "if [ -f \"$KEY\" ] && ssh \"$@\" -o BatchMode=yes -o ConnectTimeout=3 127.0.0.1 true 2>/dev/null; then\n"
+			+ "\tcase \"$PWD\" in\n"
+			+ "\t\t" + home.getAbsolutePath() + "/storage*) DIR=\"/storage/emulated/0${PWD#" + home.getAbsolutePath() + "/storage}\" ;;\n"
+			+ "\t\t/storage/*|/sdcard/*) DIR=\"$PWD\" ;;\n"
+			+ "\t\t*) DIR= ;;\n"
+			+ "\tesac\n"
+			+ "\texec ssh \"$@\" -t 127.0.0.1 \"cd '$DIR' 2>/dev/null; exec \\$SHELL -l\"\n"
+			+ "fi\n"
+			+ "echo \"" + fallback.replace("\"", "'") + "\"\n"
+			+ "exec \"" + new File(prefix, "bin/bash").getAbsolutePath() + "\" -l\n";
+		File file = new File(prefix, "bin/termux-shell");
+		writeFile(file, script);
+		try {
+			Os.chmod(file.getAbsolutePath(), 0700);
+		} catch (android.system.ErrnoException e) {
+			throw new IOException(e);
+		}
+	}
+
+	private static String readFile(File file) throws IOException {
+		try (InputStream in = new FileInputStream(file)) {
+			ByteArrayOutputStream out = new ByteArrayOutputStream();
+			byte[] buffer = new byte[4096];
+			int read;
+			while ((read = in.read(buffer)) != -1) {
+				out.write(buffer, 0, read);
+			}
+			return out.toString("UTF-8");
+		}
+	}
+
+	private static void writeFile(File file, String content) throws IOException {
+		try (OutputStream out = new FileOutputStream(file)) {
+			out.write(content.getBytes(StandardCharsets.UTF_8));
+		}
+	}
+}

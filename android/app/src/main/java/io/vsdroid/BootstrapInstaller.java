@@ -172,6 +172,7 @@ public final class BootstrapInstaller {
 		mkdirs(VsDroid.tmpDir(context));
 		// Every launch: the directory of the native libraries changes when the app is updated
 		writeNativeLaunchers(context);
+		TermuxBridge.writeShellScript(context);
 		setupHome(context, home);
 		progress.onProgress(100);
 	}
@@ -240,8 +241,9 @@ public final class BootstrapInstaller {
 		File machineSettings = new File(VsDroid.serverDataDir(context), "data/Machine/settings.json");
 		String bash = new File(VsDroid.prefix(context), "bin/bash").getAbsolutePath();
 		writeIfMissing(machineSettings, "{\n"
-			+ "\t\"terminal.integrated.defaultProfile.linux\": \"bash\",\n"
+			+ "\t\"terminal.integrated.defaultProfile.linux\": \"Termux\",\n"
 			+ "\t\"terminal.integrated.profiles.linux\": {\n"
+			+ "\t\t\"Termux\": { \"path\": \"" + new File(VsDroid.prefix(context), "bin/termux-shell").getAbsolutePath() + "\", \"icon\": \"terminal-linux\" },\n"
 			+ "\t\t\"bash\": { \"path\": \"" + bash + "\", \"args\": [\"-l\"], \"icon\": \"terminal-bash\" },\n"
 			+ "\t\t\"sh\": { \"path\": \"/system/bin/sh\", \"icon\": \"terminal\" }\n"
 			+ "\t},\n"

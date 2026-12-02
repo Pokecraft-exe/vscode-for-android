@@ -68,6 +68,7 @@ public final class MainActivity extends Activity implements ServerService.Listen
 	private static final int REQUEST_FILE_CHOOSER = 1;
 	private static final int REQUEST_STORAGE = 2;
 	private static final int REQUEST_NOTIFICATIONS = 3;
+	private static final int REQUEST_TERMUX = 4;
 
 	private VsWebView webView;
 	private ExtraKeysView extraKeys;
@@ -79,6 +80,7 @@ public final class MainActivity extends Activity implements ServerService.Listen
 	private Button logsButton;
 
 	private WebBridge bridge;
+	private TermuxBridge termux;
 	private ValueCallback<Uri[]> fileChooserCallback;
 	private int serverPort = -1;
 	private String serverToken;
@@ -428,6 +430,11 @@ public final class MainActivity extends Activity implements ServerService.Listen
 					loadWorkbench(pendingFolder);
 					pendingFolder = null;
 				}
+				if (termux == null) {
+					// The terminal runs in Termux: offer to install or set it up, or start its SSH server
+					termux = new TermuxBridge(this);
+					termux.onAppStarted(REQUEST_TERMUX);
+				}
 				break;
 			case STARTING:
 				if (!pageLoaded) {
@@ -611,6 +618,18 @@ public final class MainActivity extends Activity implements ServerService.Listen
 		}
 	}
 
+
+	@Override
+	public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+		super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+		if (requestCode == REQUEST_TERMUX && grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED && termux != null) {
+			try {
+				termux.startSshServer(TermuxBridge.ensureKey(this));
+			} catch (Exception e) {
+				Log.w(TAG, "Could not start the SSH server of Termux", e);
+			}
+		}
+	}
 
 	@Override
 	protected void onActivityResult(int requestCode, int resultCode, Intent data) {

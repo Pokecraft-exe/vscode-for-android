@@ -17,4 +17,14 @@
 	<string name="download_saved">Enregistré dans Téléchargements : %1$s</string>
 	<string name="download_failed">Échec du téléchargement : %1$s</string>
 	<string name="storage_permission">Autorisez l\'accès au stockage pour ouvrir les dossiers de l\'appareil (~/storage).</string>
+	<string name="termux_install_title">Termux pour le terminal</string>
+	<string name="termux_install_message">Le terminal de VS Code fonctionne dans Termux, qui n\'est pas installé. Installez Termux (depuis F-Droid), puis rouvrez VS Code. En attendant, le terminal utilise le shell local de VS Code.</string>
+	<string name="termux_install">Installer Termux</string>
+	<string name="termux_later">Plus tard</string>
+	<string name="termux_never">Ne plus demander</string>
+	<string name="termux_setup_title">Relier le terminal à Termux</string>
+	<string name="termux_setup_message">Une seule fois : collez la commande copiée dans Termux et exécutez-la. Elle installe le serveur SSH de Termux, autorise VS Code et lui permet de le démarrer. Rouvrez ensuite le terminal de VS Code.</string>
+	<string name="termux_setup_copy_open">Copier et ouvrir Termux</string>
+	<string name="termux_setup_copied">Commande copiée : collez-la dans Termux (appui long) puis Entrée</string>
+	<string name="termux_unreachable">Termux n\'est pas joignable (non installé, non configuré ou arrêté) : terminal local de VS Code.</string>
 </resources>

@@ -14,6 +14,12 @@
 	<uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE"
 		android:maxSdkVersion="29" />
 	<uses-permission android:name="android.permission.VIBRATE" />
+	<!-- Starts the SSH server of Termux for the "Termux" terminal profile (TermuxBridge) -->
+	<uses-permission android:name="com.termux.permission.RUN_COMMAND" />
+
+	<queries>
+		<package android:name="com.termux" />
+	</queries>
 
 	<!-- Made for tablets, but also works on phones and Chromebooks -->
 	<supports-screens
