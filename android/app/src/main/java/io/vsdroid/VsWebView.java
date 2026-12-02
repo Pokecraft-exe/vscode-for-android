@@ -45,8 +45,12 @@ public final class VsWebView extends WebView {
 		if (connection == null) {
 			return null;
 		}
-		// Desktop-like typing: no auto-correction or suggestions in code
-		outAttrs.inputType |= EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
+		// Like Termux: a "visible password" field, so that the keyboards send each character
+		// right away instead of composing words (predictions, autocorrection). The composed
+		// word was drawn below the line in the terminal until it was committed.
+		outAttrs.inputType = android.text.InputType.TYPE_CLASS_TEXT
+			| android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+			| EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
 		outAttrs.imeOptions |= EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
 		return new InputConnectionWrapper(connection, true) {
 			@Override
