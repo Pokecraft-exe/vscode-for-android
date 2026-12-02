@@ -103,24 +103,23 @@ ensure_pnpm() {
 	local version
 	version="$(node -p "require('$ROOT/package.json').packageManager.split('@')[1].split('+')[0]")"
 	local dir="$BUILD_DIR/tools"
-	# node-gyp for the install scripts of native modules (pnpm does not provide it)
-	if ! command -v node-gyp >/dev/null 2>&1 && [ ! -x "$dir/node_modules/.bin/node-gyp" ]; then
-		log "Installing node-gyp in $dir..."
-		mkdir -p "$dir"
-		env -u npm_config_package_import_method npm install --prefix "$dir" --no-save --no-audit --no-fund node-gyp@11 >/dev/null
-	fi
-	if ! { command -v pnpm >/dev/null 2>&1 && [ "$(pnpm --version 2>/dev/null)" = "$version" ]; } \
-		&& [ "$("$dir/node_modules/.bin/pnpm" --version 2>/dev/null)" != "$version" ]; then
-		log "Installing pnpm $version in $dir..."
-		mkdir -p "$dir"
-		env -u npm_config_package_import_method npm install --prefix "$dir" --no-save --no-audit --no-fund "pnpm@$version" >/dev/null 2>&1
-	fi
 	case ":$PATH:" in
 		*":$dir/node_modules/.bin:"*) ;;
 		*) export PATH="$dir/node_modules/.bin:$PATH" ;;
 	esac
 	hash -r
-	[ "$(pnpm --version 2>/dev/null)" = "$version" ] || die "Could not install pnpm $version"
+	# pnpm, and node-gyp for the install scripts of native modules (pnpm does not provide
+	# it). Installed together, in one package.json: an install with --no-save would remove
+	# the package that the other one installed.
+	if [ "$(pnpm --version 2>/dev/null)" != "$version" ] || ! command -v node-gyp >/dev/null 2>&1; then
+		log "Installing pnpm $version and node-gyp in $dir..."
+		mkdir -p "$dir"
+		[ -f "$dir/package.json" ] || echo '{ "name": "vsdroid-tools", "private": true }' > "$dir/package.json"
+		env -u npm_config_package_import_method npm install --prefix "$dir" --no-audit --no-fund \
+			"pnpm@$version" node-gyp@11 >/dev/null 2>&1 || die "Could not install pnpm $version and node-gyp"
+		hash -r
+	fi
+	[ "$(pnpm --version 2>/dev/null)" = "$version" ] || die "Could not install pnpm $version (found: $(command -v pnpm || echo none))"
 }
 
 pnpm_cmd() {
@@ -281,6 +280,7 @@ node_gyp() {
 }
 
 step_modules() {
+	ensure_pnpm
 	local version; version="$(node_target_version)"
 	local stamp; stamp="$(remote_modules_stamp)"
 	local headers; headers="$(node_headers "$version")"
