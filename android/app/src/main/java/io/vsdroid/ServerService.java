@@ -140,7 +140,7 @@ public final class ServerService extends Service {
 			command.add("--server-data-dir");
 			command.add(VsDroid.serverDataDir(this).getAbsolutePath());
 			command.add("--default-folder");
-			command.add(new File(home, "projects").getAbsolutePath());
+			command.add(VsDroid.defaultFolder(this).getAbsolutePath());
 			command.add("--accept-server-license-terms");
 			command.add("--telemetry-level");
 			command.add("off");

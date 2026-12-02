@@ -234,7 +234,8 @@ public final class BootstrapInstaller {
 				+ "alias grep='grep --color=auto'\n");
 		writeIfMissing(new File(home, ".bash_profile"), "[ -f ~/.bashrc ] && . ~/.bashrc\n");
 		writeIfMissing(new File(home, ".gitconfig"),
-			"[init]\n\tdefaultBranch = main\n[core]\n\tfileMode = false\n");
+			// The workspaces are in the shared storage, which has no file modes nor symlinks
+			"[init]\n\tdefaultBranch = main\n[core]\n\tfileMode = false\n\tsymlinks = false\n");
 		writeIfMissing(new File(home, ".npmrc"), "prefix=" + new File(home, ".npm-global").getAbsolutePath() + "\n");
 
 		// Defaults of the remote (machine) settings, adapted to tablets
@@ -253,6 +254,17 @@ public final class BootstrapInstaller {
 			+ "\t\"git.path\": \"" + new File(VsDroid.prefix(context), "bin/git").getAbsolutePath() + "\",\n"
 			+ "\t\"files.watcherExclude\": { \"**/node_modules/**\": true, \"**/.git/objects/**\": true }\n"
 			+ "}\n");
+
+		// ~/.vsworkspaces -> the workspaces in the shared storage (the same link exists in Termux)
+		File workspaces = new File(home, ".vsworkspaces");
+		if (!workspaces.exists()) {
+			try {
+				workspaces.delete(); // a dangling link
+				Os.symlink(VsDroid.sharedWorkspaces().getAbsolutePath(), workspaces.getAbsolutePath());
+			} catch (Exception e) {
+				Log.w(TAG, "Could not link ~/.vsworkspaces", e);
+			}
+		}
 
 		// ~/storage -> shared storage (like termux-setup-storage)
 		File storage = new File(home, "storage");

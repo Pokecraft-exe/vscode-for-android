@@ -126,6 +126,12 @@ final class TermuxBridge {
 	}
 
 	/** The command to run once in Termux: SSH server, key of this app, external apps. */
+	/** Creates ~/.vsworkspaces in Termux: a link to the workspaces in the shared storage. */
+	private static String workspacesLinkCommand() {
+		String shared = VsDroid.sharedWorkspaces().getAbsolutePath();
+		return "(mkdir -p '" + shared + "' 2>/dev/null; [ -e ~/.vsworkspaces ] || ln -s '" + shared + "' ~/.vsworkspaces)";
+	}
+
 	static String setupCommand(String publicKey) {
 		return "mkdir -p ~/.termux ~/.ssh"
 			+ " && (grep -q '^allow-external-apps *= *true' ~/.termux/termux.properties 2>/dev/null"
@@ -135,8 +141,11 @@ final class TermuxBridge {
 			+ " && chmod 700 ~/.ssh && chmod 600 ~/.ssh/authorized_keys"
 			+ " && (command -v sshd >/dev/null || pkg install -y openssh)"
 			+ " && termux-reload-settings"
+			// Access to the shared storage, where the workspaces of VS Code are
+			+ " && ([ -d ~/storage ] || termux-setup-storage; true)"
+			+ " && " + workspacesLinkCommand()
 			+ " && (pgrep -x sshd >/dev/null || sshd -o ListenAddress=127.0.0.1 -p " + SSH_PORT + ")"
-			+ " && echo 'VS Code: Termux is ready'";
+			+ " && echo 'VS Code: Termux is ready (~/.vsworkspaces)'";
 	}
 
 	private void showSetup(String publicKey) {
@@ -171,6 +180,7 @@ final class TermuxBridge {
 		String script = "mkdir -p ~/.ssh"
 			+ "; grep -qF '" + publicKey + "' ~/.ssh/authorized_keys 2>/dev/null || echo '" + publicKey + "' >> ~/.ssh/authorized_keys"
 			+ "; command -v sshd >/dev/null || pkg install -y openssh"
+			+ "; " + workspacesLinkCommand()
 			+ "; pgrep -x sshd >/dev/null || sshd -o ListenAddress=127.0.0.1 -p " + SSH_PORT;
 		Intent intent = new Intent()
 			.setClassName(TERMUX_PACKAGE, "com.termux.app.RunCommandService")
@@ -237,25 +247,33 @@ final class TermuxBridge {
 	 * The shell of the "Termux" terminal profile: SSH to Termux, in the same folder when it
 	 * is in the shared storage (Termux can't see the files of this app), or the local bash.
 	 */
-	static void writeShellScript(Context context) throws IOException {
-		File prefix = VsDroid.prefix(context);
-		File home = VsDroid.home(context);
-		String fallback = context.getString(R.string.termux_unreachable);
-		String script = "#!/system/bin/sh\n"
+	/** The script of the "Termux" terminal profile (see {@link #writeShellScript}). */
+	static String shellScript(String prefix, String home, String shared, String fallback) {
+		String appWorkspaces = home + "/.vsworkspaces";
+		return "#!/system/bin/sh\n"
 			+ "# Terminal of VS Code in Termux (written by the app, see TermuxBridge.java)\n"
 			+ "KEY=\"$HOME/.ssh/termux_rsa\"\n"
 			+ "set -- -i \"$KEY\" -p " + SSH_PORT + " -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new"
 			+ " -o UserKnownHostsFile=\"$HOME/.ssh/termux_known_hosts\" -o LogLevel=ERROR -o ServerAliveInterval=30\n"
 			+ "if [ -f \"$KEY\" ] && ssh \"$@\" -o BatchMode=yes -o ConnectTimeout=3 127.0.0.1 true 2>/dev/null; then\n"
+			// The same folder in Termux: ~/.vsworkspaces/<project> for the workspaces
 			+ "\tcase \"$PWD\" in\n"
-			+ "\t\t" + home.getAbsolutePath() + "/storage*) DIR=\"/storage/emulated/0${PWD#" + home.getAbsolutePath() + "/storage}\" ;;\n"
+			+ "\t\t" + shared + "|" + shared + "/*) DIR=\"\\$HOME/.vsworkspaces${PWD#" + shared + "}\" ;;\n"
+			+ "\t\t" + appWorkspaces + "|" + appWorkspaces + "/*) DIR=\"\\$HOME/.vsworkspaces${PWD#" + appWorkspaces + "}\" ;;\n"
+			+ "\t\t" + home + "/storage*) DIR=\"/storage/emulated/0${PWD#" + home + "/storage}\" ;;\n"
 			+ "\t\t/storage/*|/sdcard/*) DIR=\"$PWD\" ;;\n"
-			+ "\t\t*) DIR= ;;\n"
+			+ "\t\t*) DIR=\"\\$HOME/.vsworkspaces\" ;;\n"
 			+ "\tesac\n"
-			+ "\texec ssh \"$@\" -t 127.0.0.1 \"cd '$DIR' 2>/dev/null; exec \\$SHELL -l\"\n"
+			+ "\texec ssh \"$@\" -t 127.0.0.1 \"cd \\\"$DIR\\\" 2>/dev/null; exec \\$SHELL -l\"\n"
 			+ "fi\n"
 			+ "echo \"" + fallback.replace("\"", "'") + "\"\n"
-			+ "exec \"" + new File(prefix, "bin/bash").getAbsolutePath() + "\" -l\n";
+			+ "exec \"" + prefix + "/bin/bash" + "\" -l\n";
+	}
+
+	static void writeShellScript(Context context) throws IOException {
+		File prefix = VsDroid.prefix(context);
+		String script = shellScript(prefix.getAbsolutePath(), VsDroid.home(context).getAbsolutePath(),
+			VsDroid.sharedWorkspaces().getAbsolutePath(), context.getString(R.string.termux_unreachable));
 		File file = new File(prefix, "bin/termux-shell");
 		writeFile(file, script);
 		try {

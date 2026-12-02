@@ -60,22 +60,32 @@ souvent installer l'outil équivalent via les paquets Termux (voir `VSDROID_EXTR
 - Le serveur continue de tourner en arrière-plan (notification avec bouton *Arrêter*).
 - Les liens externes et les autres serveurs locaux (`localhost:3000`…) s'ouvrent dans le navigateur.
 
-### Terminal dans Termux
+### Projets (`VSWorkspaces`) et terminal dans Termux
 
-Le terminal de VS Code s'ouvre par défaut dans **Termux** (profil de terminal « Termux »), avec ses
-paquets (`pkg install …`). Deux applications Android ne peuvent pas exécuter les programmes l'une de
-l'autre : le terminal s'y connecte en SSH, sur le serveur SSH de Termux limité à l'appareil
-(`127.0.0.1:8022`), avec une clé créée par l'application.
+Les projets sont dans **`/storage/emulated/0/VSWorkspaces`** (dossier « VSWorkspaces » du stockage
+interne, visible aussi dans le gestionnaire de fichiers) : c'est le seul endroit accessible à la fois
+par VS Code et par Termux, Android isolant les fichiers privés de chaque application. Dans les deux,
+**`~/.vsworkspaces`** est un lien vers ce dossier. VS Code l'ouvre par défaut (une fois l'« accès à
+tous les fichiers » accordé ; sinon `~/projects`, privé à l'application).
+
+Le terminal de VS Code s'ouvre par défaut dans **Termux** (profil « Termux »), avec ses paquets
+(`pkg install …`), dans `~/.vsworkspaces/<projet>` quand le projet est dans `VSWorkspaces`. Deux
+applications Android ne peuvent pas exécuter les programmes l'une de l'autre : le terminal s'y
+connecte en SSH, sur le serveur SSH de Termux limité à l'appareil (`127.0.0.1:8022`), avec une clé
+créée par l'application.
 
 - Si Termux n'est pas installé, l'application propose de l'installer (F-Droid).
 - Au premier lancement avec Termux, l'application copie une commande à coller **une fois** dans
-  Termux (bouton « Copier et ouvrir Termux ») : elle installe `openssh`, autorise la clé de VS Code et
-  active `allow-external-apps`. Ensuite, l'application démarre elle-même le serveur SSH de Termux à
-  chaque lancement (autorisation « Exécuter des commandes dans Termux » à accepter).
+  Termux (bouton « Copier et ouvrir Termux ») : elle installe `openssh`, autorise la clé de VS Code,
+  donne à Termux l'accès au stockage (`termux-setup-storage`), crée `~/.vsworkspaces` et active
+  `allow-external-apps`. Ensuite, l'application démarre elle-même le serveur SSH de Termux à chaque
+  lancement (autorisation « Exécuter des commandes dans Termux » à accepter).
 - Si Termux n'est pas joignable, le terminal utilise le bash local de VS Code (profil « bash »).
-- Termux ne voit pas les fichiers privés de l'application : le terminal Termux s'ouvre dans le dossier
-  du projet seulement si le projet est dans le stockage partagé (`~/storage/…`). Pour les projets de
-  `~/projects`, utilisez le profil « bash ».
+
+Limites du stockage partagé d'Android (FUSE) : ni liens symboliques ni droits d'exécution. Lancez les
+scripts avec leur interpréteur (`bash ./build.sh`), installez les dépendances npm avec
+`npm install --no-bin-links` (pnpm, qui repose sur des liens, ne fonctionne pas ici), et git est
+configuré avec `core.fileMode = false` et `core.symlinks = false` dans VS Code.
 
 ## Compiler
 

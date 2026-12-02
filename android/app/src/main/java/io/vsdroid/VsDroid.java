@@ -67,6 +67,37 @@ public final class VsDroid {
 		return new File(filesDir(context), ".vsdroid-token");
 	}
 
+	/** Name of the workspaces folder, shared with Termux (~/.vsworkspaces in both apps). */
+	public static final String WORKSPACES_NAME = "VSWorkspaces";
+
+	/**
+	 * The folder of the projects, in the shared storage: the only place that both this app
+	 * and Termux can access (Android isolates the private files of each app).
+	 */
+	public static File sharedWorkspaces() {
+		return new File(android.os.Environment.getExternalStorageDirectory(), WORKSPACES_NAME);
+	}
+
+	/** Whether the app can use the shared storage (all files access on Android 11+). */
+	public static boolean hasSharedStorage(Context context) {
+		if (Build.VERSION.SDK_INT >= 30) {
+			return android.os.Environment.isExternalStorageManager();
+		}
+		return Build.VERSION.SDK_INT < 23
+			|| context.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+	}
+
+	/** The folder that VS Code opens by default: the shared workspaces, or ~/projects without storage access. */
+	public static File defaultFolder(Context context) {
+		if (hasSharedStorage(context)) {
+			File shared = sharedWorkspaces();
+			if (shared.isDirectory() || shared.mkdirs()) {
+				return shared;
+			}
+		}
+		return new File(home(context), "projects");
+	}
+
 	/** An executable shipped in the APK as a native library (see scripts/make-bootstrap.mjs). */
 	public static File nativeExecutable(Context context, String libName) {
 		return new File(context.getApplicationInfo().nativeLibraryDir, libName);
