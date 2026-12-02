@@ -4,19 +4,43 @@
  *--------------------------------------------------------------------------------------------*/
 
 // Injected by the Android app in the VS Code page (origin http://127.0.0.1:<port> only).
-// Talks to the app through the `vsdroid` WebMessage listener (see WebBridge.java).
+// The app then sends a MessagePort with postWebMessage (restricted to that origin):
+// all the requests go through it (see WebBridge.java).
 (function () {
 	'use strict';
-	if (window.__vsdroid || typeof vsdroid === 'undefined') {
+	if (window.__vsdroid) {
 		return;
 	}
 	window.__vsdroid = true;
 
-	const bridge = vsdroid;
+	let port;
+	const queue = [];
 	let nextId = 1;
 	const pending = new Map();
 
-	bridge.onmessage = event => {
+	const bridge = {
+		postMessage(message) {
+			if (port) {
+				port.postMessage(message);
+			} else {
+				queue.push(message);
+			}
+		}
+	};
+
+	window.addEventListener('message', event => {
+		if (event.data !== 'vsdroid:init' || !event.ports || !event.ports[0] || port) {
+			return;
+		}
+		event.stopImmediatePropagation();
+		port = event.ports[0];
+		port.onmessage = onMessage;
+		for (const message of queue.splice(0)) {
+			port.postMessage(message);
+		}
+	}, true);
+
+	function onMessage(event) {
 		let message;
 		try {
 			message = JSON.parse(event.data);
@@ -32,7 +56,7 @@
 				request.resolve(message.result);
 			}
 		}
-	};
+	}
 
 	function call(type, payload) {
 		return new Promise((resolve, reject) => {

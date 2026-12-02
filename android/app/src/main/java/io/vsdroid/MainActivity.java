@@ -14,6 +14,7 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Build;
@@ -32,6 +33,8 @@ import android.view.inputmethod.InputMethodManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
 import android.webkit.RenderProcessGoneDetail;
+import android.webkit.ServiceWorkerClient;
+import android.webkit.ServiceWorkerController;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -47,12 +50,6 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
-
-import androidx.core.view.ViewCompat;
-import androidx.core.view.WindowInsetsCompat;
-import androidx.webkit.ServiceWorkerClientCompat;
-import androidx.webkit.ServiceWorkerControllerCompat;
-import androidx.webkit.WebViewFeature;
 
 import java.io.File;
 import java.io.RandomAccessFile;
@@ -81,7 +78,6 @@ public final class MainActivity extends Activity implements ServerService.Listen
 	private Button logsButton;
 
 	private WebBridge bridge;
-	private boolean bridgeHasDocumentStartScript;
 	private ValueCallback<Uri[]> fileChooserCallback;
 	private int serverPort = -1;
 	private String serverToken;
@@ -149,10 +145,16 @@ public final class MainActivity extends Activity implements ServerService.Listen
 		root.addView(extraKeys, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 		webView.setModifiers(extraKeys);
 
-		ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
-			imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime());
-			updateExtraKeys();
-			return insets;
+		// The on-screen keyboard is visible when it hides a part of the window (adjustResize)
+		root.getViewTreeObserver().addOnGlobalLayoutListener(() -> {
+			Rect visible = new Rect();
+			root.getWindowVisibleDisplayFrame(visible);
+			int screenHeight = root.getRootView().getHeight();
+			boolean visibleNow = screenHeight > 0 && screenHeight - visible.bottom > screenHeight * 0.15;
+			if (visibleNow != imeVisible) {
+				imeVisible = visibleNow;
+				updateExtraKeys();
+			}
 		});
 
 		setContentView(root);
@@ -261,8 +263,8 @@ public final class MainActivity extends Activity implements ServerService.Listen
 
 			@Override
 			public void onPageFinished(WebView view, String url) {
-				if (bridge != null && !bridgeHasDocumentStartScript && isServerUrl(Uri.parse(url))) {
-					view.evaluateJavascript(bridge.script(), null);
+				if (bridge != null && isServerUrl(Uri.parse(url))) {
+					bridge.attach(view, "http://127.0.0.1:" + serverPort);
 				}
 				if (isServerUrl(Uri.parse(url))) {
 					pageLoaded = true;
@@ -342,15 +344,12 @@ public final class MainActivity extends Activity implements ServerService.Listen
 
 		// Webview content (markdown preview, extensions) is served locally, also when
 		// it is requested by the service worker of the webviews
-		if (WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE)
-			&& WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_SHOULD_INTERCEPT_REQUEST)) {
-			ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(new ServiceWorkerClientCompat() {
-				@Override
-				public WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {
-					return WebviewContent.intercept(MainActivity.this, request.getUrl());
-				}
-			});
-		}
+		ServiceWorkerController.getInstance().setServiceWorkerClient(new ServiceWorkerClient() {
+			@Override
+			public WebResourceResponse shouldInterceptRequest(WebResourceRequest request) {
+				return WebviewContent.intercept(MainActivity.this, request.getUrl());
+			}
+		});
 	}
 
 	private static String jsString(String value) {
@@ -423,8 +422,6 @@ public final class MainActivity extends Activity implements ServerService.Listen
 				serverToken = token;
 				if (bridge == null) {
 					bridge = new WebBridge(this, editable -> updateExtraKeys());
-					bridgeHasDocumentStartScript = bridge.install(webView, "http://127.0.0.1:" + port)
-						&& WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
 				}
 				if (!pageLoaded || changed || pendingFolder != null) {
 					loadWorkbench(pendingFolder);

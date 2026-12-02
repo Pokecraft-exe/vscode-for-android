@@ -69,22 +69,39 @@ L'APK est produit dans `.build/android/out/`. Les étapes peuvent être lancées
 
 | Étape | Rôle |
 | --- | --- |
-| `sdk` | Installe le SDK Android (+ le NDK sur PC) dans `$ANDROID_HOME` |
+| `sdk` | PC : installe le SDK Android (build-tools, plateforme, NDK). Termux : installe les paquets de build |
 | `deps` | `pnpm install` du dépôt |
 | `prefix` | Télécharge Node.js, bash, git… (paquets Termux) et les reloge pour l'application |
-| `modules` | Compile les modules natifs du serveur (node-pty, spdlog, @parcel/watcher, sqlite3…) pour Android |
+| `modules` | Compile les modules natifs du serveur (node-pty, spdlog, @parcel/watcher, sqlite3…) pour Android, alignés sur 16 Ko (Android 15+) |
 | `server` | Compile le serveur VS Code + client web (`gulp vscode-reh-web-android-<arch>-min`) |
 | `bootstrap` | Assemble `bootstrap-<arch>.zip` (préfixe + serveur) |
-| `apk` | Compile l'APK avec Gradle |
+| `apk` | Construit l'APK **sans Gradle** : aapt2 → javac → d8 → zip → zipalign → apksigner ([`scripts/build-apk.sh`](scripts/build-apk.sh)) |
 
 Options : `--arch arm64|x64` (x64 pour l'émulateur / certains Chromebooks), `--debug` (APK de
 débogage, WebView inspectable via `chrome://inspect`), `--no-minify` (serveur non minifié, plus
-rapide à compiler).
+rapide à compiler), `--gradle` (construit l'APK avec Gradle au lieu de `build-apk.sh`).
+
+Dans Termux, **les outils manquants sont installés automatiquement** avec `pkg` (JDK, aapt2, d8,
+apksigner, zipalign, clang, make, python…). `android.jar` (API 34) est téléchargé une seule fois
+depuis dl.google.com après acceptation de la licence du SDK Android
+(`ACCEPT_ANDROID_SDK_LICENSE=1` pour ne pas être interrogé, ou `ANDROID_JAR=…` pour fournir le vôtre).
+
+L'APK est signé avec `~/.android/debug.keystore` (créé au premier lancement, c'est aussi la clé de
+débogage de Gradle) : **gardez-le** pour pouvoir installer les mises à jour par-dessus. Dans Termux,
+l'APK est copié dans *Téléchargements* (après `termux-setup-storage`).
+
+Pour reconstruire seulement l'APK (par exemple après une modification du code Java) :
+
+```bash
+./android/scripts/build-apk.sh            # ou : ./android/build.sh apk
+```
 
 ### Depuis un PC (Linux, macOS, WSL2)
 
 Prérequis : Node.js de la version de [`.nvmrc`](../.nvmrc), Python 3, un compilateur C/C++
-(pour les dépendances du dépôt), un JDK 17+, `curl`, `unzip`, `tar` avec xz, ~20 Go libres.
+(pour les dépendances du dépôt), un JDK 17+, `curl`, `zip`, `unzip`, `tar` avec xz, ~20 Go libres.
+L'étape `sdk` installe build-tools 34, la plateforme 34 et le NDK ; `build-apk.sh` prend les outils
+dans `$ANDROID_HOME/build-tools` (ou dans le `PATH`).
 
 ```bash
 export ANDROID_HOME=~/Android/Sdk          # facultatif (valeur par défaut)
@@ -102,17 +119,14 @@ Installez [Termux](https://f-droid.org/packages/com.termux/) (F-Droid ou GitHub,
 Play), puis :
 
 ```bash
-pkg update
-pkg install git nodejs-lts python make clang binutils openjdk-21 gradle unzip curl tar xz-utils
-pkg install aapt2 || pkg install aapt
-termux-setup-storage
+pkg install git
 git clone <url-de-ce-dépôt> vscode-for-android && cd vscode-for-android
+termux-setup-storage
 ./android/build.sh all
-termux-open .build/android/out/app-release.apk
 ```
 
 Dans Termux, l'architecture de l'appareil est choisie par défaut, les modules natifs sont
-compilés nativement avec `clang`, et le `aapt2` de Termux remplace celui de Maven (binaire x86).
+compilés nativement avec `clang`, et l'APK est construit sans Gradle, Android Studio ni NDK.
 Les modules natifs de l'application de bureau (Electron) ne sont pas compilés : ils ne servent
 pas au serveur. Comptez plusieurs Go de RAM (8 Go conseillés) et de la patience pour l'étape
 `server` sur tablette.
@@ -163,6 +177,9 @@ VSDROID_EXTRA_PACKAGES="python clang make golang rust" ./android/build.sh prefix
   paramètres « machine » du serveur (`~/.vscode-server/data/Machine/settings.json`).
 - **Mises à jour** : à chaque nouvelle version, `usr/` est remplacé ; `home/` (projets,
   extensions, paramètres, `~/.npm-global`) est conservé.
+- **Aucune dépendance AndroidX** : l'application n'utilise que les API du framework Android, ce qui
+  permet de la construire sans Gradle (`build-apk.sh`). Le pont natif passe par un `MessagePort`
+  envoyé avec `postWebMessage`, qui ne le délivre qu'à l'origine du serveur local.
 - **Journaux** : `files/server.log` (bouton *Journaux* de l'écran d'erreur) et `adb logcat -s VsDroid*`.
 
 ### Arborescence
@@ -173,6 +190,8 @@ android/
 ├── vsdroid.properties           identifiant, dépôt et paquets Termux
 ├── product.android.json         surcharges de product.json (Open VSX…)
 ├── scripts/
+│   ├── common.sh                  journalisation, détection Termux, installation auto des outils
+│   ├── build-apk.sh               APK sans Gradle (aapt2, javac, d8, zipalign, apksigner)
 │   ├── fetch-termux-packages.mjs  préfixe Unix (paquets Termux relogés)
 │   └── make-bootstrap.mjs         archive bootstrap.zip (ZIP64)
 └── app/src/main/
@@ -183,7 +202,7 @@ android/
     │   ├── VsDroid.java           chemins et environnement
     │   ├── VsWebView.java         modificateurs collants sur le clavier virtuel
     │   ├── ExtraKeysView.java     barre de touches
-    │   ├── WebBridge.java         presse-papiers, téléchargements (WebMessageListener)
+    │   ├── WebBridge.java         presse-papiers, téléchargements (WebMessagePort)
     │   └── WebviewContent.java    webviews hors ligne
     └── assets/vsdroid-bridge.js   côté page du pont natif
 ```

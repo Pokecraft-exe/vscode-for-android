@@ -25,7 +25,7 @@ if (keystorePropertiesFile.exists()) {
 
 android {
 	namespace 'io.vsdroid'
-	compileSdk 35
+	compileSdk 34
 
 	defaultConfig {
 		applicationId appId
@@ -102,7 +102,5 @@ tasks.named('preBuild') {
 	dependsOn copyBootstrap
 }
 
-dependencies {
-	implementation 'androidx.core:core:1.13.1'
-	implementation 'androidx.webkit:webkit:1.12.1'
-}
+// No dependencies: the app only uses the Android framework, so that it also builds
+// without Gradle (scripts/build-apk.sh)

@@ -16,13 +16,10 @@ import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.util.Log;
+import android.webkit.WebMessage;
+import android.webkit.WebMessagePort;
 import android.webkit.WebView;
 import android.widget.Toast;
-
-import androidx.webkit.JavaScriptReplyProxy;
-import androidx.webkit.WebMessageCompat;
-import androidx.webkit.WebViewCompat;
-import androidx.webkit.WebViewFeature;
 
 import org.json.JSONObject;
 
@@ -30,15 +27,14 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.util.Collections;
-import java.util.Set;
 
 /**
- * Native services for the VS Code page (clipboard, downloads, focus), exposed with a
- * WebMessage listener restricted to the origin of the local server. The page side is
- * assets/vsdroid-bridge.js.
+ * Native services for the VS Code page (clipboard, downloads, focus). Once the page has
+ * loaded, the bridge script (assets/vsdroid-bridge.js) is injected and a MessagePort is
+ * sent with postWebMessage, which only delivers it to the origin of the local server.
+ * Framework APIs only (no AndroidX), so that the APK also builds without Gradle.
  */
-final class WebBridge implements WebViewCompat.WebMessageListener {
+final class WebBridge {
 
 	interface FocusListener {
 		void onEditableFocusChanged(boolean editable);
@@ -55,22 +51,22 @@ final class WebBridge implements WebViewCompat.WebMessageListener {
 		this.focusListener = focusListener;
 	}
 
-	/** Installs the bridge for the given origin. Returns false if the WebView is too old. */
-	boolean install(WebView webView, String origin) {
-		if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
-			Log.w(TAG, "WebMessageListener is not supported: update Android System WebView");
-			return false;
-		}
-		Set<String> origins = Collections.singleton(origin);
-		WebViewCompat.addWebMessageListener(webView, "vsdroid", origins, this);
-		if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-			WebViewCompat.addDocumentStartJavaScript(webView, script(), origins);
-		}
-		return true;
+	/** Injects the bridge in the page that has loaded, if it comes from the given origin. */
+	void attach(WebView webView, String origin) {
+		webView.evaluateJavascript(script(), ignored -> {
+			WebMessagePort[] ports = webView.createWebMessageChannel();
+			WebMessagePort port = ports[0];
+			port.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
+				@Override
+				public void onMessage(WebMessagePort p, WebMessage message) {
+					handle(p, message.getData());
+				}
+			});
+			webView.postWebMessage(new WebMessage("vsdroid:init", new WebMessagePort[] { ports[1] }), Uri.parse(origin));
+		});
 	}
 
-	/** For WebViews without DOCUMENT_START_SCRIPT: injected when the page has loaded. */
-	String script() {
+	private String script() {
 		if (script == null) {
 			try (InputStream in = activity.getAssets().open("vsdroid-bridge.js")) {
 				java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
@@ -88,14 +84,13 @@ final class WebBridge implements WebViewCompat.WebMessageListener {
 		return script;
 	}
 
-	@Override
-	public void onPostMessage(WebView view, WebMessageCompat message, Uri sourceOrigin, boolean isMainFrame, JavaScriptReplyProxy replyProxy) {
-		if (!isMainFrame || message.getData() == null) {
+	private void handle(WebMessagePort replyProxy, String json) {
+		if (json == null) {
 			return;
 		}
 		JSONObject request;
 		try {
-			request = new JSONObject(message.getData());
+			request = new JSONObject(json);
 		} catch (Exception e) {
 			return;
 		}
@@ -153,7 +148,7 @@ final class WebBridge implements WebViewCompat.WebMessageListener {
 		}
 	}
 
-	private static void reply(JavaScriptReplyProxy proxy, int id, Object result, String error) {
+	private static void reply(WebMessagePort proxy, int id, Object result, String error) {
 		if (id < 0) {
 			return;
 		}
@@ -165,7 +160,7 @@ final class WebBridge implements WebViewCompat.WebMessageListener {
 			} else {
 				response.put("result", result == null ? JSONObject.NULL : result);
 			}
-			proxy.postMessage(response.toString());
+			proxy.postMessage(new WebMessage(response.toString()));
 		} catch (Exception e) {
 			Log.e(TAG, "Could not reply", e);
 		}

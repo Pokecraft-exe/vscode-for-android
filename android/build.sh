@@ -11,13 +11,15 @@
 #   ./android/build.sh [options] <step>...
 #
 # Steps (in order; "all" runs them all):
-#   sdk        Installs the Android SDK (and the NDK on a PC) in $ANDROID_HOME
+#   sdk        PC: installs the Android SDK (build-tools, platform, NDK) in $ANDROID_HOME
+#              Termux: installs the build packages (JDK, aapt2, d8, apksigner, clang...)
 #   deps       Installs the dependencies of the repository (pnpm install)
 #   prefix     Downloads Node.js, bash, git... (Termux packages) for the app's prefix
 #   modules    Builds the native modules of the server (node-pty, spdlog...) for Android
 #   server     Builds the VS Code server with the web client (reh-web) for Android
 #   bootstrap  Packs the prefix and the server into the archive that the app installs
-#   apk        Builds the APK with Gradle
+#   apk        Builds the APK without Gradle (aapt2, javac, d8, apksigner: see
+#              scripts/build-apk.sh), or with Gradle with --gradle
 #   all        sdk deps prefix modules server bootstrap apk
 #
 # Options:
@@ -25,40 +27,26 @@
 #   --debug              Builds a debug APK (default: release, signed with the debug key
 #                        unless android/keystore.properties exists)
 #   --no-minify          Builds a non-minified server (faster, bigger)
+#   --gradle             Builds the APK with Gradle instead of scripts/build-apk.sh
 #
 # Environment:
 #   ANDROID_HOME              Android SDK (default: ~/Android/Sdk, or ~/android-sdk in Termux)
 #   ANDROID_NDK_HOME          Android NDK (PC only; default: the NDK installed by the "sdk" step)
 #   VSDROID_EXTRA_PACKAGES    More Termux packages for the prefix (e.g. "python clang make")
+#   ACCEPT_ANDROID_SDK_LICENSE=1  Accepts the Android SDK license without asking
+#
+# In Termux, the missing tools are installed with pkg automatically.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-BUILD_DIR="$ROOT/.build/android"
-
-log() { printf '\033[1;34m[vsdroid]\033[0m %s\n' "$*"; }
-warn() { printf '\033[1;33m[vsdroid] WARNING:\033[0m %s\n' "$*" >&2; }
-die() { printf '\033[1;31m[vsdroid] ERROR:\033[0m %s\n' "$*" >&2; exit 1; }
-
-prop() { grep -E "^$1=" "$SCRIPT_DIR/vsdroid.properties" | head -n1 | cut -d= -f2-; }
-
-# --- Environment detection ---------------------------------------------------------------
-
-IS_TERMUX=0
-if [ -n "${TERMUX_VERSION:-}" ] || { [ "$(uname -o 2>/dev/null || true)" = "Android" ] && [ -n "${PREFIX:-}" ]; }; then
-	IS_TERMUX=1
-fi
-
-case "$(uname -m)" in
-	aarch64|arm64) HOST_ARCH=arm64 ;;
-	x86_64|amd64) HOST_ARCH=x64 ;;
-	*) HOST_ARCH="$(uname -m)" ;;
-esac
+# shellcheck source=scripts/common.sh
+. "$SCRIPT_DIR/scripts/common.sh"
 
 ARCH=""
 BUILD_TYPE=release
 MINIFY=1
+USE_GRADLE=0
 STEPS=()
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -66,13 +54,14 @@ while [ $# -gt 0 ]; do
 		--arch=*) ARCH="${1#*=}"; shift ;;
 		--debug) BUILD_TYPE=debug; shift ;;
 		--no-minify) MINIFY=0; shift ;;
-		-h|--help) sed -n '7,35p' "$0"; exit 0 ;;
+		--gradle) USE_GRADLE=1; shift ;;
+		-h|--help) sed -n '7,40p' "$0"; exit 0 ;;
 		all) STEPS+=(sdk deps prefix modules server bootstrap apk); shift ;;
 		sdk|deps|prefix|modules|server|bootstrap|apk) STEPS+=("$1"); shift ;;
 		*) die "Unknown argument: $1 (see --help)" ;;
 	esac
 done
-[ ${#STEPS[@]} -gt 0 ] || { sed -n '7,35p' "$0"; exit 1; }
+[ ${#STEPS[@]} -gt 0 ] || { sed -n '7,40p' "$0"; exit 1; }
 
 if [ -z "$ARCH" ]; then
 	if [ "$IS_TERMUX" = 1 ]; then ARCH="$HOST_ARCH"; else ARCH=arm64; fi
@@ -97,13 +86,13 @@ fi
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 
 NDK_VERSION="27.2.12479018"
-SDK_PLATFORM="android-35"
-SDK_BUILD_TOOLS="35.0.0"
+SDK_PLATFORM="android-34"
+SDK_BUILD_TOOLS="34.0.0"
 
 log "Host: $([ "$IS_TERMUX" = 1 ] && echo "Termux ($HOST_ARCH)" || echo "$(uname -s) ($HOST_ARCH)"), target: android-$ARCH ($ABI), steps: ${STEPS[*]}"
 mkdir -p "$BUILD_DIR"
 
-need() { command -v "$1" >/dev/null 2>&1 || die "'$1' is required. $2"; }
+add_build_tools_to_path
 
 pnpm_cmd() {
 	if command -v pnpm >/dev/null 2>&1; then
@@ -117,14 +106,21 @@ pnpm_cmd() {
 # --- sdk ---------------------------------------------------------------------------------
 
 step_sdk() {
-	need java "Install a JDK 17+ (Termux: pkg install openjdk-21)."
+	if [ "$IS_TERMUX" = 1 ]; then
+		# Everything comes from Termux packages (the SDK tools are x86 binaries);
+		# android.jar is downloaded by scripts/build-apk.sh
+		ensure_cmds node git curl tar xz zip unzip python3 make clang clang++ llvm-ar pkg-config \
+			java javac keytool aapt2 d8 apksigner zipalign
+		[ "$USE_GRADLE" = 1 ] && ensure_cmd gradle
+		[ -d "$HOME/storage" ] || warn "Run termux-setup-storage to get the APK copied to Downloads."
+		return 0
+	fi
+	ensure_cmds java curl unzip
 	local cmdline="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
 	if [ ! -x "$cmdline" ]; then
 		log "Installing the Android command line tools in $ANDROID_HOME..."
-		need unzip "Install unzip."
 		local os=linux
 		[ "$(uname -s)" = Darwin ] && os=mac
-		# The command line tools are Java: the Linux package also works in Termux
 		local url="https://dl.google.com/android/repository/commandlinetools-$os-13114758_latest.zip"
 		local tmp; tmp="$(mktemp -d)"
 		curl -fL --retry 4 -o "$tmp/cmdline-tools.zip" "$url"
@@ -134,23 +130,22 @@ step_sdk() {
 		mv "$tmp/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
 		rm -rf "$tmp"
 	fi
-	local packages=("platform-tools" "platforms;$SDK_PLATFORM" "build-tools;$SDK_BUILD_TOOLS")
-	if [ "$IS_TERMUX" = 0 ]; then
-		packages+=("ndk;$NDK_VERSION")
-	fi
+	local packages=("platform-tools" "platforms;$SDK_PLATFORM" "build-tools;$SDK_BUILD_TOOLS" "ndk;$NDK_VERSION")
 	log "Installing ${packages[*]}..."
-	yes | "$cmdline" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
-	"$cmdline" --sdk_root="$ANDROID_HOME" "${packages[@]}"
-	if [ "$IS_TERMUX" = 1 ]; then
-		# The SDK's aapt2 and platform-tools are x86 Linux binaries: use the Termux ones
-		command -v aapt2 >/dev/null 2>&1 || pkg install -y aapt2 || pkg install -y aapt
+	if [ "${ACCEPT_ANDROID_SDK_LICENSE:-0}" = 1 ]; then
+		yes | "$cmdline" --sdk_root="$ANDROID_HOME" --licenses >/dev/null || true
+	else
+		"$cmdline" --sdk_root="$ANDROID_HOME" --licenses
 	fi
+	"$cmdline" --sdk_root="$ANDROID_HOME" "${packages[@]}"
+	add_build_tools_to_path
 }
 
 # --- deps --------------------------------------------------------------------------------
 
 step_deps() {
-	need node "Install Node.js $(cat "$ROOT/.nvmrc") (Termux: pkg install nodejs-lts)."
+	ensure_cmds node git python3 make
+	[ "$IS_TERMUX" = 1 ] && ensure_cmds clang clang++ pkg-config
 	cd "$ROOT"
 	if [ "$IS_TERMUX" = 1 ]; then
 		# The desktop (Electron) native modules can't be built in Termux and are not
@@ -168,8 +163,7 @@ step_deps() {
 # --- prefix ------------------------------------------------------------------------------
 
 step_prefix() {
-	need node "Install Node.js."
-	need tar "Install tar."
+	ensure_cmds node tar xz
 	local packages; packages="$(prop packages) ${VSDROID_EXTRA_PACKAGES:-}"
 	node "$SCRIPT_DIR/scripts/fetch-termux-packages.mjs" \
 		--arch "$ARCH" \
@@ -265,9 +259,11 @@ step_modules() {
 	local -a env_vars
 	# Node.js' common.gypi needs android_ndk_path with OS=android (only for an include path)
 	local ndk_path
+	ensure_cmds node python3 make curl
 	if [ "$IS_TERMUX" = 1 ]; then
-		need clang "Run: pkg install clang make python binutils"
-		env_vars=(CC=clang CXX=clang++ LINK=clang++ AR=llvm-ar)
+		ensure_cmds clang clang++ llvm-ar
+		# 16 KB page alignment (Android 15+ devices with 16 KB pages)
+		env_vars=(CC=clang CXX=clang++ LINK=clang++ AR=llvm-ar "LDFLAGS=${LDFLAGS:-} -Wl,-z,max-page-size=16384")
 		ndk_path="${PREFIX:-/data/data/com.termux/files/usr}"
 	else
 		local ndk="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/$NDK_VERSION}"
@@ -284,6 +280,8 @@ step_modules() {
 			"RANLIB=$bin/llvm-ranlib"
 			"STRIP=$bin/llvm-strip"
 			"CC_host=cc" "CXX_host=c++" "LINK_host=c++" "AR_host=ar"
+			# 16 KB page alignment (Android 15+ devices with 16 KB pages)
+			"LDFLAGS=${LDFLAGS:-} -Wl,-z,max-page-size=16384"
 		)
 	fi
 
@@ -358,15 +356,21 @@ step_bootstrap() {
 
 step_apk() {
 	[ -f "$BOOTSTRAP_ZIP" ] || die "Run the 'bootstrap' step first."
-	need java "Install a JDK 17+ (Termux: pkg install openjdk-21)."
+	if [ "$USE_GRADLE" = 0 ]; then
+		local -a args=(--arch "$ARCH" --bootstrap "$BOOTSTRAP_ZIP")
+		[ "$BUILD_TYPE" = debug ] && args+=(--debug)
+		"$SCRIPT_DIR/scripts/build-apk.sh" "${args[@]}"
+		return
+	fi
+
+	ensure_cmd java
 	[ -d "$ANDROID_HOME/platforms" ] || die "Android SDK not found in $ANDROID_HOME. Run the 'sdk' step."
 	cd "$SCRIPT_DIR"
 	local -a gradle_args=("-Pvsdroid.arch=$ARCH" "-Pvsdroid.bootstrap=$BOOTSTRAP_ZIP")
 	if [ "$IS_TERMUX" = 1 ]; then
 		# The aapt2 of Maven is an x86 Linux binary: use the one of Termux
-		local aapt2; aapt2="$(command -v aapt2 || true)"
-		[ -n "$aapt2" ] || die "aapt2 not found. Run: pkg install aapt2"
-		gradle_args+=("-Pandroid.aapt2FromMavenOverride=$aapt2" "--no-daemon" "-Dorg.gradle.jvmargs=-Xmx2g")
+		ensure_cmd aapt2
+		gradle_args+=("-Pandroid.aapt2FromMavenOverride=$(command -v aapt2)" "--no-daemon" "-Dorg.gradle.jvmargs=-Xmx2g")
 	fi
 	echo "sdk.dir=$ANDROID_HOME" > "$SCRIPT_DIR/local.properties"
 	local task=assembleRelease
@@ -375,18 +379,17 @@ step_apk() {
 	if [ "$IS_TERMUX" = 1 ] && command -v gradle >/dev/null 2>&1; then
 		gradle=gradle
 	fi
-	log "Building the APK ($task)..."
+	log "Building the APK with Gradle ($task)..."
 	"$gradle" "${gradle_args[@]}" "$task"
 	local apk
 	apk="$(find "$SCRIPT_DIR/app/build/outputs/apk/$BUILD_TYPE" -name '*.apk' | head -n1)"
 	[ -n "$apk" ] || die "No APK was produced"
-	mkdir -p "$ROOT/.build/android/out"
-	cp "$apk" "$ROOT/.build/android/out/"
-	log "APK: $ROOT/.build/android/out/$(basename "$apk")"
-	if [ "$IS_TERMUX" = 1 ]; then
-		log "To install it: termux-open $ROOT/.build/android/out/$(basename "$apk")"
-	else
-		log "To install it: adb install -r $ROOT/.build/android/out/$(basename "$apk")"
+	mkdir -p "$BUILD_DIR/out"
+	cp "$apk" "$BUILD_DIR/out/"
+	log "APK: $BUILD_DIR/out/$(basename "$apk")"
+	if [ "$IS_TERMUX" = 1 ] && [ -d "$HOME/storage/downloads" ]; then
+		cp "$apk" "$HOME/storage/downloads/"
+		log "Copied to Downloads."
 	fi
 }
 

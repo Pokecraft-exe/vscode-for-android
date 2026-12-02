@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-	xmlns:tools="http://schemas.android.com/tools"
 	android:installLocation="internalOnly">
 
 	<uses-permission android:name="android.permission.INTERNET" />
@@ -31,8 +30,7 @@
 		android:requestLegacyExternalStorage="true"
 		android:resizeableActivity="true"
 		android:supportsRtl="true"
-		android:theme="@style/Theme.VsDroid"
-		tools:targetApi="28">
+		android:theme="@style/Theme.VsDroid">
 
 		<activity
 			android:name=".MainActivity"
