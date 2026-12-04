@@ -153,7 +153,10 @@ public final class VsDroid {
 			}
 		}
 
-		env.put("HOME", home);
+		// A Termux module (see TermuxBridge#isModule) uses the home of Termux: "~" is then the
+		// same folder in VS Code (dialogs, extensions) as in its terminal. The files of the app
+		// (data of VS Code, SSH key...) are still in its own home, used by absolute paths.
+		env.put("HOME", TermuxBridge.isModule(context) ? TermuxBridge.TERMUX_FILES + "/home" : home);
 		env.put("PREFIX", prefix);
 		env.put("TMPDIR", tmpDir(context).getAbsolutePath());
 		env.put("PATH", home + "/.local/bin:" + home + "/.npm-global/bin:" + prefix + "/bin:/system/bin:/system/xbin");
