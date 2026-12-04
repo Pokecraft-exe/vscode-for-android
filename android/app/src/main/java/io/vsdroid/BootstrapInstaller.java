@@ -170,6 +170,8 @@ public final class BootstrapInstaller {
 		}
 
 		mkdirs(VsDroid.tmpDir(context));
+		// Read by OpenSSL and Node.js (SSL_CERT_DIR), missing from the packages
+		mkdirs(new File(VsDroid.prefix(context), "etc/tls/certs"));
 		// Every launch: the directory of the native libraries changes when the app is updated
 		writeNativeLaunchers(context);
 		TermuxBridge.writeShellScript(context);

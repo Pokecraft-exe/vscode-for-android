@@ -189,6 +189,9 @@ public final class VsDroid {
 		// TLS certificates of the prefix (git, curl, node...)
 		String certs = prefix + "/etc/tls/cert.pem";
 		env.put("SSL_CERT_FILE", certs);
+		// OpenSSL (and Node.js) also look for a directory of certificates, which the packages
+		// don't have: an empty one is created (see BootstrapInstaller), the certificates are in certs
+		env.put("SSL_CERT_DIR", prefix + "/etc/tls/certs");
 		env.put("CURL_CA_BUNDLE", certs);
 		env.put("GIT_SSL_CAINFO", certs);
 		env.put("NODE_EXTRA_CA_CERTS", certs);
