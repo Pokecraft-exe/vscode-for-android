@@ -55,6 +55,7 @@ public final class VsWebView extends WebView {
 		return new InputConnectionWrapper(connection, true) {
 			@Override
 			public boolean commitText(CharSequence text, int newCursorPosition) {
+				text = replaceLookAlikes(text);
 				if (modifiers != null && modifiers.hasMetaState() && text != null && text.length() == 1) {
 					sendCharacter(text.charAt(0), modifiers.consumeMetaState());
 					return true;
@@ -72,6 +73,23 @@ public final class VsWebView extends WebView {
 				return super.sendKeyEvent(event);
 			}
 		};
+	}
+
+	/**
+	 * Some on-screen keyboards type look-alikes of the characters of code and shells: the
+	 * "~" key of the Samsung keyboard types the small tilde "˜" (U+02DC), which bash does not
+	 * expand to the home folder. They are replaced with the ASCII character.
+	 */
+	static CharSequence replaceLookAlikes(CharSequence text) {
+		if (text == null) {
+			return null;
+		}
+		String value = text.toString();
+		String replaced = value
+			.replace('\u02DC', '~') // small tilde
+			.replace('\u223C', '~') // tilde operator
+			.replace('\uFF5E', '~'); // fullwidth tilde
+		return replaced.equals(value) ? text : replaced;
 	}
 
 	/** Sends a character with the given meta state, as a hardware keyboard would. */
