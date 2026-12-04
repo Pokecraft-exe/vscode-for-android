@@ -64,6 +64,12 @@ public final class VsWebView extends WebView {
 			}
 
 			@Override
+			public boolean setComposingText(CharSequence text, int newCursorPosition) {
+				// Some keyboards (Samsung) send the characters as composing text, then commit it
+				return super.setComposingText(replaceLookAlikes(text), newCursorPosition);
+			}
+
+			@Override
 			public boolean sendKeyEvent(KeyEvent event) {
 				if (modifiers != null && modifiers.hasMetaState() && event.getAction() == KeyEvent.ACTION_DOWN) {
 					int meta = modifiers.consumeMetaState();

@@ -124,6 +124,24 @@
 		return originalClick.call(this);
 	};
 
+	// --- Look-alike characters of on-screen keyboards -----------------------------------------
+
+	// The "~" key of some keyboards (Samsung) types the small tilde "˜" (U+02DC), which bash
+	// does not expand: replaced with "~" in the text typed in fields (the terminal included),
+	// whichever way the keyboard sends it (see also VsWebView#replaceLookAlikes)
+	const lookAlikes = /[\u02DC\u223C\uFF5E]/g;
+	document.addEventListener('beforeinput', event => {
+		const data = event.data;
+		if (typeof data !== 'string' || !lookAlikes.test(data)) {
+			return;
+		}
+		lookAlikes.lastIndex = 0;
+		if (event.inputType === 'insertText' || event.inputType === 'insertCompositionText' || event.inputType === 'insertReplacementText') {
+			event.preventDefault();
+			document.execCommand('insertText', false, data.replace(lookAlikes, '~'));
+		}
+	}, true);
+
 	// --- Tablet integration -------------------------------------------------------------------
 
 	// Lets the app know when a text input has the focus (to show the extra keys)
