@@ -302,6 +302,22 @@ public final class BootstrapInstaller {
 			// the web workbench would otherwise guess the layout from the language of the device
 			settings.put("keyboard.layout", "us");
 
+			// GitHub sign-in (also for Copilot): this build has no client secret for the
+			// browser sign-in, and the device code sign-in (a code to enter on
+			// github.com/login/device) only works in the extension host of the server, not in
+			// the one of the browser where the extension runs by default in the web workbench
+			org.json.JSONObject extensionKinds = settings.optJSONObject("remote.extensionKind");
+			if (extensionKinds == null) {
+				extensionKinds = new org.json.JSONObject();
+			}
+			extensionKinds.put("vscode.github-authentication", new org.json.JSONArray().put("workspace"));
+			settings.put("remote.extensionKind", extensionKinds);
+			settings.put("github-authentication.preferDeviceCodeFlow", true);
+
+			// The web workbench defaults to a light theme: dark by default, as long as the
+			// theme is not set here (choosing a theme writes it here, where it is defined)
+			putIfMissing(settings, "workbench.colorTheme", "Dark 2026");
+
 			putIfMissing(settings, "terminal.integrated.defaultProfile.linux", "Termux");
 			putIfMissing(settings, "terminal.integrated.fontSize", 15);
 			putIfMissing(settings, "editor.fontSize", 15);

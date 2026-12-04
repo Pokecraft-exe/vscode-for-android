@@ -89,6 +89,12 @@ créée par l'application.
 - Les programmes inclus (bash, git, ssh…) sont lancés avec `/system/bin/linker64`, qu'Android autorise
   toujours, au lieu d'être exécutés directement (interdit depuis Android 10).
 
+**Connexion GitHub (et Copilot)** : cette version libre de VS Code n'a pas le secret client de
+Microsoft nécessaire à la connexion par redirection du navigateur. L'application fait donc tourner
+l'extension de connexion GitHub sur le serveur, où elle utilise la connexion par **code** : VS Code
+affiche un code (« Copy & Continue to GitHub »), le copie et ouvre github.com/login/device dans le
+navigateur, où il suffit de le coller.
+
 Limites du stockage partagé d'Android (FUSE) : ni liens symboliques ni droits d'exécution. Lancez les
 scripts avec leur interpréteur (`bash ./build.sh`), installez les dépendances npm avec
 `npm install --no-bin-links` (pnpm, qui repose sur des liens, ne fonctionne pas ici), et git est
