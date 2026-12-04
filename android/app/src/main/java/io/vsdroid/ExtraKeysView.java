@@ -79,6 +79,11 @@ public final class ExtraKeysView extends HorizontalScrollView implements VsWebVi
 		addKey(row, "PGUP", () -> send(KeyEvent.KEYCODE_PAGE_UP), true);
 		addKey(row, "PGDN", () -> send(KeyEvent.KEYCODE_PAGE_DOWN), true);
 		addKey(row, "DEL", () -> send(KeyEvent.KEYCODE_FORWARD_DEL), true);
+		// Characters of the shell that the on-screen keyboards hide, or replace with look-alikes
+		// (the "~" of some keyboards is the small tilde "˜")
+		for (char c : new char[] { '~', '/', '|', '-' }) {
+			addKey(row, String.valueOf(c), () -> webView.sendCharacter(c, consumeMetaState()), false);
+		}
 		// Command palette (Ctrl+Shift+P), quick open (Ctrl+P), terminal (Ctrl+`)
 		addKey(row, "⌘", () -> webView.sendKey(KeyEvent.KEYCODE_P, Modifier.CTRL.meta | Modifier.SHIFT.meta), false);
 		addKey(row, "📄", () -> webView.sendKey(KeyEvent.KEYCODE_P, Modifier.CTRL.meta), false);
