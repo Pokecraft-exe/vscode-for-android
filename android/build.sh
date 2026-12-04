@@ -30,6 +30,10 @@
 #                        unless android/keystore.properties exists)
 #   --no-minify          Builds a non-minified server (faster, bigger)
 #   --gradle             Builds the APK with Gradle instead of scripts/build-apk.sh
+#   --termux-module      Builds VS Code as a Termux plugin (sharedUserId com.termux, signed with
+#                        the key of the Termux builds of GitHub): it uses Termux directly.
+#                        Default when building in the Termux of GitHub; --no-termux-module to
+#                        turn it off
 #
 # Environment:
 #   ANDROID_HOME              Android SDK (default: ~/Android/Sdk, or ~/android-sdk in Termux)
@@ -53,6 +57,7 @@ ARCH=""
 BUILD_TYPE=release
 MINIFY=1
 USE_GRADLE=0
+TERMUX_MODULE=auto
 STEPS=()
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -61,6 +66,8 @@ while [ $# -gt 0 ]; do
 		--debug) BUILD_TYPE=debug; shift ;;
 		--no-minify) MINIFY=0; shift ;;
 		--gradle) USE_GRADLE=1; shift ;;
+		--termux-module) TERMUX_MODULE=1; shift ;;
+		--no-termux-module) TERMUX_MODULE=0; shift ;;
 		-h|--help) sed -n '7,44p' "$0"; exit 0 ;;
 		all) STEPS+=(sdk deps prefix modules server bootstrap apk); shift ;;
 		sdk|deps|prefix|modules|server|server-extensions|server-bundle|server-package|bootstrap|apk) STEPS+=("$1"); shift ;;
@@ -447,6 +454,13 @@ step_apk() {
 	if [ "$USE_GRADLE" = 0 ]; then
 		local -a args=(--arch "$ARCH" --bootstrap "$BOOTSTRAP_ZIP")
 		[ "$BUILD_TYPE" = debug ] && args+=(--debug)
+		local module="$TERMUX_MODULE"
+		if [ "$module" = auto ]; then
+			# The Termux of GitHub (signed with the public key) says so in TERMUX_APK_RELEASE
+			module=0
+			[ "$IS_TERMUX" = 1 ] && [ "${TERMUX_APK_RELEASE:-}" = GITHUB ] && module=1
+		fi
+		[ "$module" = 1 ] && args+=(--termux-module)
 		"$SCRIPT_DIR/scripts/build-apk.sh" "${args[@]}"
 		return
 	fi

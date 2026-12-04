@@ -241,11 +241,19 @@ public final class BootstrapInstaller {
 		updateMachineSettings(context);
 
 		// ~/.vsworkspaces -> the workspaces in the shared storage (the same link exists in Termux)
+		// (in a Termux module, -> ~/.vsworkspaces of Termux)
 		File workspaces = new File(home, ".vsworkspaces");
-		if (!workspaces.exists()) {
+		String workspacesTarget = (TermuxBridge.isModule(context) ? TermuxBridge.termuxWorkspaces() : VsDroid.sharedWorkspaces()).getAbsolutePath();
+		String currentTarget = null;
+		try {
+			currentTarget = Os.readlink(workspaces.getAbsolutePath());
+		} catch (Exception e) {
+			// Not a link
+		}
+		if (!workspaces.exists() || (currentTarget != null && !currentTarget.equals(workspacesTarget))) {
 			try {
-				workspaces.delete(); // a dangling link
-				Os.symlink(VsDroid.sharedWorkspaces().getAbsolutePath(), workspaces.getAbsolutePath());
+				workspaces.delete(); // a dangling link, or a link to the other folder
+				Os.symlink(workspacesTarget, workspaces.getAbsolutePath());
 			} catch (Exception e) {
 				Log.w(TAG, "Could not link ~/.vsworkspaces", e);
 			}

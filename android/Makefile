@@ -5,6 +5,7 @@
 #   make ARCH=x64        another architecture (default: arm64, or the device's in Termux)
 #   make MINIFY=0        non-minified server (faster, needs less memory)
 #   make DEBUG=1         debug APK
+#   make TERMUX_MODULE=1 VS Code as a Termux plugin (default with the Termux of GitHub; 0 to turn off)
 #   make status          shows the finished steps
 #   make redo-<step>     reruns one step and the ones after it (e.g. make redo-prefix)
 #   make assume-<step>   marks the steps up to <step> as finished without running them, for
@@ -22,11 +23,12 @@ endif
 ARCH ?= $(DEFAULT_ARCH)
 MINIFY ?= 1
 DEBUG ?= 0
+TERMUX_MODULE ?=
 
 ROOT := $(abspath ..)
 STAMPS := $(ROOT)/.build/android/stamps/$(ARCH)
 VARIANT := $(if $(filter 1,$(MINIFY)),min,dev)
-BUILD := ./build.sh --arch $(ARCH) $(if $(filter 0,$(MINIFY)),--no-minify) $(if $(filter 1,$(DEBUG)),--debug)
+BUILD := ./build.sh --arch $(ARCH) $(if $(filter 0,$(MINIFY)),--no-minify) $(if $(filter 1,$(DEBUG)),--debug) $(if $(filter 1,$(TERMUX_MODULE)),--termux-module) $(if $(filter 0,$(TERMUX_MODULE)),--no-termux-module)
 
 STEPS := sdk deps prefix modules server-extensions server-bundle-$(VARIANT) server-package-$(VARIANT) bootstrap-$(VARIANT) apk-$(VARIANT)
 

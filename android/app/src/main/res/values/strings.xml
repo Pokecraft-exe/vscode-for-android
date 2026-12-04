@@ -28,4 +28,5 @@
 	<string name="termux_setup_copy_open">Copy and open Termux</string>
 	<string name="termux_setup_copied">Command copied: paste it in Termux (long press) and press Enter</string>
 	<string name="termux_unreachable">Termux is not reachable (not installed, not set up or not running): local terminal of VS Code.</string>
+	<string name="termux_shared_user_label" translatable="false">Termux</string>
 </resources>

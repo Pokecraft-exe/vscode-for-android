@@ -61,6 +61,35 @@ final class TermuxBridge {
 		this.prefs = activity.getSharedPreferences("termux", Context.MODE_PRIVATE);
 	}
 
+	static final String TERMUX_FILES = "/data/data/com.termux/files";
+
+	/**
+	 * Whether VS Code is a Termux module: built with --termux-module (sharedUserId com.termux,
+	 * signed with the key of the Termux of GitHub), it runs as the Android user of Termux. It
+	 * then uses Termux directly (terminal, git, ~/.vsworkspaces), without SSH and without
+	 * Termux running.
+	 */
+	static boolean isModule(Context context) {
+		try {
+			return context.getPackageManager().getApplicationInfo(TERMUX_PACKAGE, 0).uid == context.getApplicationInfo().uid;
+		} catch (PackageManager.NameNotFoundException e) {
+			return false;
+		}
+	}
+
+	/** The workspaces of a Termux module: ~/.vsworkspaces in the home of Termux. */
+	static File termuxWorkspaces() {
+		return new File(TERMUX_FILES + "/home/.vsworkspaces");
+	}
+
+	private static String termuxVersion(Context context) {
+		try {
+			return context.getPackageManager().getPackageInfo(TERMUX_PACKAGE, 0).versionName;
+		} catch (PackageManager.NameNotFoundException e) {
+			return "";
+		}
+	}
+
 	static boolean isInstalled(Context context) {
 		try {
 			context.getPackageManager().getPackageInfo(TERMUX_PACKAGE, 0);
@@ -84,6 +113,14 @@ final class TermuxBridge {
 
 	/** Called once the server runs: offers to install or set up Termux, or starts its SSH server. */
 	void onAppStarted(int requestCode) {
+		if (isModule(activity)) {
+			// Nothing to set up: VS Code uses the files and programs of Termux directly
+			File workspaces = termuxWorkspaces();
+			if (!workspaces.isDirectory() && !workspaces.mkdirs()) {
+				Log.w(TAG, "Could not create " + workspaces);
+			}
+			return;
+		}
 		if (prefs.getBoolean("disabled", false)) {
 			return;
 		}
@@ -277,10 +314,38 @@ final class TermuxBridge {
 			+ "exec \"$LINKER\" \"" + prefix + "/bin/bash" + "\" -l\n";
 	}
 
+	/**
+	 * The script of the "Termux" terminal profile of a Termux module: the bash of Termux, with
+	 * the environment of Termux (not the one of the app's prefix), started with the system linker.
+	 */
+	static String moduleShellScript(String termuxVersion) {
+		return "#!/system/bin/sh\n"
+			+ "# Terminal of VS Code in Termux (VS Code is a Termux module, see TermuxBridge.java)\n"
+			+ termuxEnvironment(termuxVersion)
+			+ "SHELL=$PREFIX/bin/bash\n"
+			+ "[ -x \"$SHELL\" ] || SHELL=$PREFIX/bin/sh\n"
+			+ "export SHELL\n"
+			+ "exec /system/bin/linker64 \"$SHELL\" -l\n";
+	}
+
+	/** Shell commands that set the environment of Termux (also in android/runtime/termux-git.sh). */
+	static String termuxEnvironment(String termuxVersion) {
+		return "T=" + TERMUX_FILES + "\n"
+			+ "unset LD_LIBRARY_PATH LD_PRELOAD SSL_CERT_FILE CURL_CA_BUNDLE GIT_SSL_CAINFO NODE_EXTRA_CA_CERTS NPM_CONFIG_PREFIX npm_config_prefix\n"
+			+ "export PREFIX=$T/usr HOME=$T/home TMPDIR=$T/usr/tmp PATH=$T/usr/bin LANG=${LANG:-en_US.UTF-8}\n"
+			+ "export TERMUX_VERSION=" + termuxVersion.replaceAll("[^\\w.+-]", "") + " TERMUX__PREFIX=$T/usr TERMUX__ROOTFS=$T TERMUX__HOME=$T/home\n"
+			+ "export TERMUX_APP__PACKAGE_NAME=com.termux TERMUX_APP__DATA_DIR=/data/user/0/com.termux TERMUX_APP__LEGACY_DATA_DIR=/data/data/com.termux\n"
+			+ "for l in $PREFIX/lib/libtermux-exec-ld-preload.so $PREFIX/lib/libtermux-exec.so; do\n"
+			+ "\tif [ -f \"$l\" ]; then export LD_PRELOAD=$l; break; fi\n"
+			+ "done\n";
+	}
+
 	static void writeShellScript(Context context) throws IOException {
 		File prefix = VsDroid.prefix(context);
-		String script = shellScript(prefix.getAbsolutePath(), VsDroid.home(context).getAbsolutePath(),
-			VsDroid.sharedWorkspaces().getAbsolutePath(), context.getString(R.string.termux_unreachable));
+		String script = isModule(context)
+			? moduleShellScript(termuxVersion(context))
+			: shellScript(prefix.getAbsolutePath(), VsDroid.home(context).getAbsolutePath(),
+				VsDroid.sharedWorkspaces().getAbsolutePath(), context.getString(R.string.termux_unreachable));
 		File file = new File(prefix, "bin/termux-shell");
 		writeFile(file, script);
 		try {

@@ -89,6 +89,13 @@ public final class VsDroid {
 
 	/** The folder that VS Code opens by default: the shared workspaces, or ~/projects without storage access. */
 	public static File defaultFolder(Context context) {
+		if (TermuxBridge.isModule(context)) {
+			// A Termux module: ~/.vsworkspaces of Termux (a real Linux folder, with symlinks...)
+			File workspaces = TermuxBridge.termuxWorkspaces();
+			if (workspaces.isDirectory() || workspaces.mkdirs()) {
+				return workspaces;
+			}
+		}
 		if (hasSharedStorage(context)) {
 			File shared = sharedWorkspaces();
 			if (shared.isDirectory() || shared.mkdirs()) {

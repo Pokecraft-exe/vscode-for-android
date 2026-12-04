@@ -60,6 +60,25 @@ souvent installer l'outil équivalent via les paquets Termux (voir `VSDROID_EXTR
 - Le serveur continue de tourner en arrière-plan (notification avec bouton *Arrêter*).
 - Les liens externes et les autres serveurs locaux (`localhost:3000`…) s'ouvrent dans le navigateur.
 
+### VS Code comme module Termux (recommandé avec le Termux de GitHub)
+
+Compilé dans le Termux **de GitHub** (comme Termux:API, Termux:Boot…), VS Code devient un **module
+Termux** : il partage l'utilisateur Android de Termux (`sharedUserId="com.termux"`) et est signé avec
+la clé publique des versions GitHub de Termux. Il utilise alors Termux **directement**, sans SSH et
+sans que Termux soit ouvert :
+
+- terminal : le bash de Termux, avec ses paquets (`pkg install …`) et son environnement ;
+- git : le git de Termux (`pkg install git`) ;
+- projets : `~/.vsworkspaces` **dans Termux** (un vrai dossier Linux : liens symboliques, droits
+  d'exécution, npm/pnpm fonctionnent).
+
+C'est automatique quand on compile dans le Termux de GitHub (`TERMUX_APK_RELEASE=GITHUB`) ; sinon
+`make TERMUX_MODULE=1` (ou `./build.sh --termux-module apk`). L'APK s'appelle `…-termux.apk`.
+Avant la première installation d'un APK module, **désinstallez** VS Code s'il était installé sans
+cette option (Android ne laisse pas une application déjà installée rejoindre l'utilisateur de
+Termux). Le Termux de F-Droid ou de Google Play, signé avec une autre clé, ne peut pas avoir ce
+module : VS Code utilise alors la méthode SSH ci-dessous.
+
 ### Projets (`VSWorkspaces`) et terminal dans Termux
 
 Les projets sont dans **`/storage/emulated/0/VSWorkspaces`** (dossier « VSWorkspaces » du stockage
