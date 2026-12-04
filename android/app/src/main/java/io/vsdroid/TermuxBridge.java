@@ -90,6 +90,39 @@ final class TermuxBridge {
 		}
 	}
 
+	/** SHA-256 of the certificate of the Termux builds of GitHub (public test key of Termux). */
+	private static final String TERMUX_GITHUB_CERTIFICATE_SHA256 = "b6da01480eefd5fbf2cd3771b8d1021ec791304bdd6c4bf41d3faabad48ee5e1";
+
+	/** Whether the installed Termux is signed with the key that the module APK uses (Termux of GitHub). */
+	@SuppressWarnings("deprecation")
+	static boolean acceptsModules(Context context) {
+		try {
+			android.content.pm.Signature[] signatures;
+			if (Build.VERSION.SDK_INT >= 28) {
+				android.content.pm.PackageInfo info = context.getPackageManager().getPackageInfo(TERMUX_PACKAGE, PackageManager.GET_SIGNING_CERTIFICATES);
+				signatures = info.signingInfo == null ? null : info.signingInfo.getApkContentsSigners();
+			} else {
+				signatures = context.getPackageManager().getPackageInfo(TERMUX_PACKAGE, PackageManager.GET_SIGNATURES).signatures;
+			}
+			if (signatures == null) {
+				return false;
+			}
+			for (android.content.pm.Signature signature : signatures) {
+				byte[] digest = java.security.MessageDigest.getInstance("SHA-256").digest(signature.toByteArray());
+				StringBuilder hex = new StringBuilder();
+				for (byte b : digest) {
+					hex.append(String.format("%02x", b));
+				}
+				if (TERMUX_GITHUB_CERTIFICATE_SHA256.equals(hex.toString())) {
+					return true;
+				}
+			}
+		} catch (Exception e) {
+			Log.w(TAG, "Could not read the signature of Termux", e);
+		}
+		return false;
+	}
+
 	static boolean isInstalled(Context context) {
 		try {
 			context.getPackageManager().getPackageInfo(TERMUX_PACKAGE, 0);
@@ -128,6 +161,16 @@ final class TermuxBridge {
 			if (!prefs.getBoolean("installAsked", false)) {
 				askToInstall();
 			}
+			return;
+		}
+		if (acceptsModules(activity) && !prefs.getBoolean("moduleHintShown", false)) {
+			// Better than the SSH link: VS Code as a Termux module (see isModule)
+			prefs.edit().putBoolean("moduleHintShown", true).apply();
+			new AlertDialog.Builder(activity)
+				.setTitle(R.string.termux_module_title)
+				.setMessage(R.string.termux_module_message)
+				.setPositiveButton(android.R.string.ok, (d, w) -> { })
+				.show();
 			return;
 		}
 		String publicKey;
