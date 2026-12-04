@@ -110,10 +110,97 @@ public final class ServerService extends Service {
 		Process p = process;
 		process = null;
 		if (p != null) {
-			p.destroy();
+			// The server and everything it started (extension hosts, terminals, language
+			// servers...): stopping only Node.js would leave them running
+			int pid = pidOf(p);
+			if (pid > 0) {
+				killTree(pid);
+			} else {
+				p.destroy();
+			}
 		}
 		setState(State.STOPPED, port, token, 0);
 		super.onDestroy();
+	}
+
+	/** VS Code was swiped away from the recent apps: the server stops with it. */
+	@Override
+	public void onTaskRemoved(Intent rootIntent) {
+		stopSelf();
+		super.onTaskRemoved(rootIntent);
+	}
+
+	private static int pidOf(Process p) {
+		try {
+			java.lang.reflect.Field field = p.getClass().getDeclaredField("pid");
+			field.setAccessible(true);
+			return field.getInt(p);
+		} catch (Exception e) {
+			return -1;
+		}
+	}
+
+	/**
+	 * Stops a process and its descendants (found with the parent pids of /proc), not the
+	 * other processes of the Android user: in a Termux module, it is shared with Termux.
+	 */
+	private static void killTree(int rootPid) {
+		java.util.Map<Integer, List<Integer>> children = new java.util.HashMap<>();
+		File[] entries = new File("/proc").listFiles();
+		if (entries != null) {
+			for (File entry : entries) {
+				int pid;
+				try {
+					pid = Integer.parseInt(entry.getName());
+				} catch (NumberFormatException e) {
+					continue;
+				}
+				try {
+					// /proc/<pid>/stat: "pid (name) state ppid ...", the name may contain spaces
+					String stat = new String(readBytes(new File(entry, "stat")), StandardCharsets.UTF_8);
+					String[] fields = stat.substring(stat.lastIndexOf(')') + 2).split(" ");
+					int ppid = Integer.parseInt(fields[1]);
+					children.computeIfAbsent(ppid, k -> new ArrayList<>()).add(pid);
+				} catch (Exception e) {
+					// Process gone, or of another user
+				}
+			}
+		}
+		List<Integer> tree = new ArrayList<>();
+		java.util.ArrayDeque<Integer> queue = new java.util.ArrayDeque<>();
+		queue.add(rootPid);
+		while (!queue.isEmpty()) {
+			int pid = queue.poll();
+			tree.add(pid);
+			List<Integer> descendants = children.get(pid);
+			if (descendants != null) {
+				queue.addAll(descendants);
+			}
+		}
+		for (int pid : tree) {
+			signal(pid, android.system.OsConstants.SIGTERM);
+		}
+		// Then SIGKILL for the processes that are still there (in the background)
+		new Thread(() -> {
+			try {
+				Thread.sleep(2000);
+			} catch (InterruptedException e) {
+				return;
+			}
+			for (int pid : tree) {
+				if (new File("/proc/" + pid).exists()) {
+					signal(pid, android.system.OsConstants.SIGKILL);
+				}
+			}
+		}, "vscode-server-stop").start();
+	}
+
+	private static void signal(int pid, int signal) {
+		try {
+			android.system.Os.kill(pid, signal);
+		} catch (Exception e) {
+			// Already gone
+		}
 	}
 
 	private void run() {
@@ -255,9 +342,10 @@ public final class ServerService extends Service {
 
 	private void writePid(Process p) {
 		try {
-			java.lang.reflect.Field field = p.getClass().getDeclaredField("pid");
-			field.setAccessible(true);
-			int pid = field.getInt(p);
+			int pid = pidOf(p);
+			if (pid <= 0) {
+				return;
+			}
 			try (OutputStream out = new FileOutputStream(pidFile())) {
 				out.write(String.valueOf(pid).getBytes(StandardCharsets.UTF_8));
 			}

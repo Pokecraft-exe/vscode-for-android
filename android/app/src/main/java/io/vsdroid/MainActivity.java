@@ -120,6 +120,10 @@ public final class MainActivity extends Activity implements ServerService.Listen
 	@Override
 	protected void onDestroy() {
 		ServerService.removeListener(this);
+		if (isFinishing()) {
+			// VS Code is closed (not recreated): its server stops too
+			ServerService.stop(this);
+		}
 		if (webView != null) {
 			webView.destroy();
 		}
@@ -649,7 +653,8 @@ public final class MainActivity extends Activity implements ServerService.Listen
 		// Back closes menus, dialogs, the find widget... like Escape. Twice to leave.
 		long now = SystemClock.uptimeMillis();
 		if (now - lastBackPress < 1500) {
-			moveTaskToBack(true);
+			// Closes VS Code, and its server with it (see onDestroy)
+			finishAndRemoveTask();
 			return;
 		}
 		lastBackPress = now;
