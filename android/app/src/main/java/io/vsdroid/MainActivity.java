@@ -622,7 +622,9 @@ public final class MainActivity extends Activity implements ServerService.Listen
 			prefs.edit().putBoolean("notificationsAsked", true).apply();
 			requestPermissions(new String[] { Manifest.permission.POST_NOTIFICATIONS }, REQUEST_NOTIFICATIONS);
 		}
-		if (prefs.getBoolean("storageAsked", false)) {
+		// A Termux module keeps the projects in ~/.vsworkspaces of Termux: no need for the
+		// shared storage (Termux gives access to it with termux-setup-storage, in ~/storage)
+		if (prefs.getBoolean("storageAsked", false) || TermuxBridge.isModule(this)) {
 			return;
 		}
 		if (Build.VERSION.SDK_INT >= 30) {
