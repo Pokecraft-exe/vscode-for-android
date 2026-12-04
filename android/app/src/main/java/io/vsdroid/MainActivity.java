@@ -240,7 +240,11 @@ public final class MainActivity extends Activity implements ServerService.Listen
 		// VS Code has its own zoom (Ctrl +/-): the system font scale would break the layout
 		settings.setTextZoom(100);
 		settings.setJavaScriptCanOpenWindowsAutomatically(true);
-		settings.setSupportMultipleWindows(false);
+		// New windows (window.open: external links, the GitHub sign-in page...) are created and
+		// then handed to the browser (see onCreateWindow). Without them, window.open navigated
+		// the page of VS Code itself: it started to unload and closed its connection to the
+		// server before the navigation was redirected to the browser, which left it disconnected.
+		settings.setSupportMultipleWindows(true);
 		settings.setOffscreenPreRaster(true);
 		settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
 		// A desktop-like user agent: tablets get the full workbench, not a mobile layout
@@ -299,6 +303,45 @@ public final class MainActivity extends Activity implements ServerService.Listen
 		});
 
 		webView.setWebChromeClient(new WebChromeClient() {
+			@Override
+			public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, android.os.Message resultMsg) {
+				// A throwaway WebView that only catches the address of the new window
+				WebView popup = new WebView(MainActivity.this);
+				popup.setWebViewClient(new WebViewClient() {
+					private boolean handled;
+
+					private boolean handle(WebView popupView, Uri uri) {
+						if (handled || uri == null || "about".equals(uri.getScheme())) {
+							return false;
+						}
+						handled = true;
+						if (isServerUrl(uri)) {
+							webView.loadUrl(uri.toString());
+						} else {
+							openExternallyIfNeeded(uri);
+						}
+						popupView.post(popupView::destroy);
+						return true;
+					}
+
+					@Override
+					public boolean shouldOverrideUrlLoading(WebView popupView, WebResourceRequest request) {
+						return handle(popupView, request.getUrl());
+					}
+
+					@Override
+					public void onPageStarted(WebView popupView, String url, android.graphics.Bitmap favicon) {
+						if (handle(popupView, Uri.parse(url))) {
+							popupView.stopLoading();
+						}
+					}
+				});
+				WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+				transport.setWebView(popup);
+				resultMsg.sendToTarget();
+				return true;
+			}
+
 			@Override
 			public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
 				if (fileChooserCallback != null) {
