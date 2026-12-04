@@ -72,7 +72,8 @@ sans que Termux soit ouvert :
 - projets : `~/.vsworkspaces` **dans Termux** (un vrai dossier Linux : liens symboliques, droits
   d'exécution, npm/pnpm fonctionnent).
 
-C'est automatique quand on compile dans le Termux de GitHub (`TERMUX_APK_RELEASE=GITHUB`) ; sinon
+C'est automatique quand on compile dans Termux, sauf si Termux vient de F-Droid ou de Google Play
+(`TERMUX_APK_RELEASE`) ; le build indique son choix. Sinon
 `make TERMUX_MODULE=1` (ou `./build.sh --termux-module apk`). L'APK s'appelle `…-termux.apk`.
 Avant la première installation d'un APK module, **désinstallez** VS Code s'il était installé sans
 cette option (Android ne laisse pas une application déjà installée rejoindre l'utilisateur de

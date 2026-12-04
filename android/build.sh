@@ -456,9 +456,21 @@ step_apk() {
 		[ "$BUILD_TYPE" = debug ] && args+=(--debug)
 		local module="$TERMUX_MODULE"
 		if [ "$module" = auto ]; then
-			# The Termux of GitHub (signed with the public key) says so in TERMUX_APK_RELEASE
+			# In Termux, a module unless Termux comes from F-Droid or Google Play (signed with
+			# other keys). Termux says where it comes from in TERMUX_APK_RELEASE ("Github",
+			# "F-Droid", "Google Play Store"...), when it sets it.
 			module=0
-			[ "$IS_TERMUX" = 1 ] && [ "${TERMUX_APK_RELEASE:-}" = GITHUB ] && module=1
+			if [ "$IS_TERMUX" = 1 ]; then
+				case "$(printf '%s' "${TERMUX_APK_RELEASE:-}" | tr '[:upper:]' '[:lower:]')" in
+					*droid*|*play*) module=0 ;;
+					*) module=1 ;;
+				esac
+			fi
+			if [ "$module" = 1 ]; then
+				log "Termux module APK (Termux: ${TERMUX_APK_RELEASE:-unknown}); --no-termux-module (make TERMUX_MODULE=0) for a standalone APK"
+			else
+				log "Standalone APK (Termux: ${TERMUX_APK_RELEASE:-none}); --termux-module (make TERMUX_MODULE=1) for a Termux module"
+			fi
 		fi
 		[ "$module" = 1 ] && args+=(--termux-module)
 		"$SCRIPT_DIR/scripts/build-apk.sh" "${args[@]}"
