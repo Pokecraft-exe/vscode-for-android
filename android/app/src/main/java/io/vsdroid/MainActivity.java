@@ -266,6 +266,10 @@ public final class MainActivity extends Activity implements ServerService.Listen
 
 			@Override
 			public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+				WebResourceResponse secretKey = SecretKeyEndpoint.intercept(MainActivity.this, request, serverPort);
+				if (secretKey != null) {
+					return secretKey;
+				}
 				return WebviewContent.intercept(MainActivity.this, request.getUrl());
 			}
 
@@ -495,6 +499,8 @@ public final class MainActivity extends Activity implements ServerService.Listen
 	}
 
 	private void loadWorkbench(String folder) {
+		// Secrets (GitHub sign-in...) kept encrypted across restarts, see SecretKeyEndpoint
+		SecretKeyEndpoint.setCookie(serverPort);
 		StringBuilder url = new StringBuilder("http://127.0.0.1:").append(serverPort).append("/?tkn=").append(serverToken);
 		if (folder != null) {
 			try {
