@@ -28,7 +28,9 @@ export class WebRecommendations extends ExtensionRecommendations {
 				extension: extensionId.toLowerCase(),
 				reason: {
 					reasonId: ExtensionRecommendationReason.Application,
-					reasonText: localize('reason', "This extension is recommended for {0} for the Web", this.productService.nameLong)
+					reasonText: this.productService.webProductName
+						? localize('reason named', "This extension is recommended for {0}", this.productService.webProductName)
+						: localize('reason', "This extension is recommended for {0} for the Web", this.productService.nameLong)
 				}
 			}));
 		}

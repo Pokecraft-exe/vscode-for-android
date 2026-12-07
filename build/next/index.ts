@@ -401,9 +401,13 @@ function fileContentMapperPlugin(outDir: string, target: BuildTarget): esbuild.P
 				if (contents.includes('/*BUILD->INSERT_PRODUCT_CONFIGURATION*/')) {
 					if (productConfigReplacement === undefined) {
 						// For server-web, remove webEndpointUrlTemplate
+						// VSCODE_PRODUCT_OVERRIDES: a JSON file merged into product.json, like the product of
+						// the server of the Android app (android/product.android.json, set by android/build.sh)
+						const overridesPath = process.env['VSCODE_PRODUCT_OVERRIDES'];
+						const productWithOverrides = overridesPath ? { ...product, ...JSON.parse(fs.readFileSync(overridesPath, 'utf8')) } : product;
 						const productForTarget = target === 'server-web'
-							? { ...product, webEndpointUrlTemplate: undefined }
-							: product;
+							? { ...productWithOverrides, webEndpointUrlTemplate: undefined }
+							: productWithOverrides;
 						const productConfiguration = JSON.stringify({
 							...productForTarget,
 							version,

@@ -150,6 +150,12 @@ export interface IProductConfiguration {
 	readonly webUrl?: string;
 	readonly webEndpointUrlTemplate?: string;
 	readonly webviewContentExternalBaseUrlTemplate?: string;
+
+	/**
+	 * The name of the product in the web workbench, where it would otherwise be "{nameLong} for the
+	 * Web": for example "VS Code for Android" in the Android app (see android/product.android.json).
+	 */
+	readonly webProductName?: string;
 	readonly target?: string;
 	readonly nlsCoreBaseUrl?: string;
 	/** Build-time hash of the commit and core NLS tables used to identify translated-message caches. */

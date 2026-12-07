@@ -393,6 +393,8 @@ run_server_gulp() {
 	# Every Node.js process of the build (esbuild bundles, compilers...) gets this heap
 	# limit, not only gulp: Node.js' default is about 1 GB on a tablet
 	export NODE_OPTIONS="${NODE_OPTIONS:-} --max-old-space-size=${VSDROID_NODE_MEMORY:-6144}"
+	# The names of the Android app in the web client too (build/next/index.ts)
+	export VSCODE_PRODUCT_OVERRIDES="$SCRIPT_DIR/product.android.json"
 	trap swap_out_android_modules EXIT
 	swap_in_android_modules
 	log "Running gulp $1 (heap limit ${VSDROID_NODE_MEMORY:-6144} MB, VSDROID_NODE_MEMORY to change it)..."

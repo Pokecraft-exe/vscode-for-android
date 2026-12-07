@@ -1,6 +1,7 @@
 {
-	"nameShort": "Code - OSS (Android)",
-	"nameLong": "Code - OSS for Android",
+	"nameShort": "VS Code",
+	"nameLong": "Visual Studio Code",
+	"webProductName": "VS Code for Android",
 	"extensionsGallery": {
 		"serviceUrl": "https://open-vsx.org/vscode/gallery",
 		"controlUrl": "",
