@@ -324,6 +324,13 @@ public final class BootstrapInstaller {
 			settings.put("remote.extensionKind", extensionKinds);
 			settings.put("github-authentication.preferDeviceCodeFlow", true);
 
+			// Chat: the Copilot SDK harness (Agent Host) needs native runtimes of the Copilot SDK
+			// that are not published for Android (@microsoft/copilot-sdk-<platform>-<arch>, built
+			// for the C libraries of Linux): new chats use the local harness, the agent mode of
+			// the Copilot Chat extension, which runs in the extension host
+			settings.put("chat.defaultToCopilotHarness", false);
+			settings.put("chat.editor.preferCopilotHarness", false);
+
 			// The web workbench defaults to a light theme: dark by default, as long as the
 			// theme is not set here (choosing a theme writes it here, where it is defined)
 			putIfMissing(settings, "workbench.colorTheme", "Dark 2026");
