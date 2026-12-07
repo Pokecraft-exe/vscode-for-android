@@ -384,7 +384,7 @@ step_modules() {
 
 # Runs a gulp task of the server build with the Android native modules in remote/
 run_server_gulp() {
-	[ -d "$(remote_modules_cache)" ] || die "Run the 'modules' step first."
+	[ -d "$(remote_modules_cache)" ] || die "The native modules for android-$ARCH are missing ($(remote_modules_cache)). Run: make redo-modules (or ./build.sh modules)"
 	cd "$ROOT"
 	if [ "$IS_TERMUX" = 1 ]; then
 		# Native build tools without an android package (TypeScript 7)
@@ -506,6 +506,13 @@ step_apk() {
 		log "Copied to Downloads."
 	fi
 }
+
+# A build that was killed (out of memory...) can leave the Android modules in remote/node_modules
+# and the ones of the host in remote/.node_modules.host: put them back where they belong
+if [ -e "$ROOT/remote/node_modules/.vsdroid-android" ] || [ -d "$ROOT/remote/.node_modules.host" ]; then
+	log "Restoring the modules of remote/ left by an interrupted build..."
+	swap_out_android_modules
+fi
 
 for step in "${STEPS[@]}"; do
 	"step_$step"
