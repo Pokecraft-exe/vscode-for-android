@@ -6,10 +6,15 @@
 package io.vsdroid;
 
 import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.ContentValues;
 import android.content.Context;
+import android.content.Intent;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
@@ -42,7 +47,12 @@ final class WebBridge {
 
 	private static final String TAG = "VsDroid.Bridge";
 
+	/** Extra of the intent of a notification of the page: its id, to report the click. */
+	static final String EXTRA_NOTIFICATION = "io.vsdroid.NOTIFICATION";
+	private static final String NOTIFICATION_CHANNEL = "vscode";
+
 	private final Activity activity;
+	private WebMessagePort currentPort;
 	private final FocusListener focusListener;
 	private String script;
 
@@ -56,6 +66,7 @@ final class WebBridge {
 		webView.evaluateJavascript(script(), ignored -> {
 			WebMessagePort[] ports = webView.createWebMessageChannel();
 			WebMessagePort port = ports[0];
+			currentPort = port;
 			port.setWebMessageCallback(new WebMessagePort.WebMessageCallback() {
 				@Override
 				public void onMessage(WebMessagePort p, WebMessage message) {
@@ -134,6 +145,18 @@ final class WebBridge {
 					}, "download").start();
 					break;
 				}
+				case "notification.permission": {
+					NotificationManager manager = (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);
+					reply(replyProxy, id, manager.areNotificationsEnabled() ? "granted" : "denied", null);
+					break;
+				}
+				case "notification.show":
+					showNotification(request.optInt("nid"), request.optString("title"), request.optString("body"), request.optBoolean("sticky"));
+					reply(replyProxy, id, null, null);
+					break;
+				case "notification.close":
+					((NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(request.optInt("nid"));
+					break;
 				case "focus":
 					focusListener.onEditableFocusChanged(request.optBoolean("editable"));
 					break;
@@ -145,6 +168,59 @@ final class WebBridge {
 		} catch (Exception e) {
 			Log.e(TAG, "Request " + type + " failed", e);
 			reply(replyProxy, id, null, String.valueOf(e.getMessage()));
+		}
+	}
+
+	/** A notification of VS Code (Notification API of the page) as an Android notification. */
+	private void showNotification(int nid, String title, String body, boolean sticky) {
+		NotificationManager manager = (NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE);
+		Notification.Builder builder;
+		if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+			NotificationChannel channel = new NotificationChannel(NOTIFICATION_CHANNEL,
+				activity.getString(R.string.notification_channel_vscode), NotificationManager.IMPORTANCE_HIGH);
+			manager.createNotificationChannel(channel);
+			builder = new Notification.Builder(activity, NOTIFICATION_CHANNEL);
+		} else {
+			builder = legacyBuilder();
+		}
+		Intent intent = new Intent(activity, MainActivity.class)
+			.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+			.putExtra(EXTRA_NOTIFICATION, nid);
+		int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
+		builder
+			.setSmallIcon(android.R.drawable.ic_dialog_info)
+			.setContentTitle(title)
+			.setContentText(body)
+			.setStyle(new Notification.BigTextStyle().bigText(body))
+			.setContentIntent(PendingIntent.getActivity(activity, nid, intent, flags))
+			.setAutoCancel(true)
+			.setOngoing(false);
+		if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+			legacyPriority(builder);
+		}
+		manager.notify(nid, builder.build());
+	}
+
+	@SuppressWarnings("deprecation")
+	private Notification.Builder legacyBuilder() {
+		return new Notification.Builder(activity);
+	}
+
+	@SuppressWarnings("deprecation")
+	private static void legacyPriority(Notification.Builder builder) {
+		builder.setPriority(Notification.PRIORITY_HIGH).setDefaults(Notification.DEFAULT_ALL);
+	}
+
+	/** The user tapped a notification of the page: reports the click to it. */
+	void notificationClicked(int nid) {
+		WebMessagePort port = currentPort;
+		if (port == null) {
+			return;
+		}
+		try {
+			port.postMessage(new WebMessage(new JSONObject().put("event", "notification.click").put("nid", nid).toString()));
+		} catch (Exception e) {
+			Log.w(TAG, "Could not report the click of a notification", e);
 		}
 	}
 

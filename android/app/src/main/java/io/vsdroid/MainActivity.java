@@ -109,6 +109,12 @@ public final class MainActivity extends Activity implements ServerService.Listen
 	@Override
 	protected void onNewIntent(Intent intent) {
 		super.onNewIntent(intent);
+		int notification = intent.getIntExtra(WebBridge.EXTRA_NOTIFICATION, 0);
+		if (notification != 0 && bridge != null) {
+			// A notification of VS Code was tapped (an agent finished...): VS Code shows what it is about
+			bridge.notificationClicked(notification);
+			return;
+		}
 		String folder = folderFromIntent(intent);
 		if (folder != null && serverPort > 0) {
 			loadWorkbench(folder);

@@ -47,6 +47,10 @@
 		} catch {
 			return;
 		}
+		if (message.event) {
+			onEvent(message);
+			return;
+		}
 		const request = pending.get(message.id);
 		if (request) {
 			pending.delete(message.id);
@@ -123,6 +127,74 @@
 		}
 		return originalClick.call(this);
 	};
+
+	// --- Notifications: Android WebView has no Notification API -----------------------------
+
+	// VS Code shows system notifications (an agent finished or needs a confirmation...) with the
+	// Notification API: the app shows them as Android notifications (see WebBridge.java)
+	const notifications = new Map();
+	// Unique across reloads of the page: the Android notifications outlive it
+	let nextNotificationId = Math.floor(Math.random() * 1e6) * 1000 + 1;
+
+	function onEvent(message) {
+		const notification = notifications.get(message.nid);
+		if (!notification) {
+			return;
+		}
+		if (message.event === 'notification.click' || message.event === 'notification.close') {
+			notifications.delete(message.nid);
+		}
+		notification._fire(message.event.replace('notification.', ''));
+	}
+
+	class AndroidNotification extends EventTarget {
+		static permission = 'default';
+
+		static requestPermission(callback) {
+			const result = call('notification.permission', {}).then(permission => {
+				AndroidNotification.permission = permission;
+				return permission;
+			}, () => 'denied');
+			if (typeof callback === 'function') {
+				result.then(callback);
+			}
+			return result;
+		}
+
+		constructor(title, options = {}) {
+			super();
+			this.title = String(title);
+			this.body = options.body ? String(options.body) : '';
+			this.tag = options.tag || '';
+			this.data = options.data;
+			this.onclick = this.onclose = this.onerror = this.onshow = null;
+			this._id = nextNotificationId++;
+			notifications.set(this._id, this);
+			call('notification.show', { nid: this._id, title: this.title, body: this.body, sticky: !!options.requireInteraction })
+				.then(() => this._fire('show'), () => {
+					notifications.delete(this._id);
+					this._fire('error');
+				});
+		}
+
+		close() {
+			if (notifications.delete(this._id)) {
+				bridge.postMessage(JSON.stringify({ type: 'notification.close', nid: this._id }));
+				this._fire('close');
+			}
+		}
+
+		_fire(type) {
+			const event = new Event(type);
+			this.dispatchEvent(event);
+			const handler = this['on' + type];
+			if (typeof handler === 'function') {
+				handler.call(this, event);
+			}
+		}
+	}
+	window.Notification = AndroidNotification;
+	AndroidNotification.requestPermission();
 
 	// --- Look-alike characters of on-screen keyboards -----------------------------------------
 
