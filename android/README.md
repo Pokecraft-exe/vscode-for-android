@@ -110,7 +110,7 @@ créée par l'application.
   garder VS Code ouvert en arrière-plan. Une fenêtre fermée ou retirée des applications récentes
   laisse tourner le serveur, qui s'arrête depuis sa notification.
 - **Ouvrir avec VS Code** : tout fichier ou dossier d'un gestionnaire de fichiers. Un dossier devient
-  l'espace de travail ; un fichier s'ouvre dans l'espace de travail actuel. Si le serveur ne peut pas
+  l'espace de travail ; un fichier s'ouvre dans un nouvel onglet de la fenêtre actuelle, sans recharger VS Code. Si le serveur ne peut pas
   lire le fichier à sa place, il ouvre une copie, réécrite dans l'original à chaque enregistrement
   quand l'application d'origine le permet (voir `FileOpener.java`).
 - **C/C++** : complétion et diagnostics avec l'extension **clangd** (Open VSX,

@@ -121,8 +121,8 @@ public final class MainActivity extends Activity implements ServerService.Listen
 	}
 
 	/**
-	 * "Open with VS Code" from a file manager: a folder is opened as the workspace, a file in
-	 * the current workspace (the workbench is reloaded with it, unsaved changes are kept).
+	 * "Open with VS Code" from a file manager: a folder is opened as the workspace (the
+	 * workbench is reloaded), a file in an editor of the current window.
 	 */
 	private void openFromIntent(Intent intent) {
 		if (!FileOpener.isOpenIntent(intent)) {
@@ -137,7 +137,9 @@ public final class MainActivity extends Activity implements ServerService.Listen
 				}
 				String folder = target.isFolder ? target.path : (pageLoaded ? currentFolder() : pendingFolder);
 				String file = target.isFolder ? null : target.path;
-				if (serverPort > 0 && webView != null) {
+				if (file != null && pageLoaded && serverPort > 0) {
+					openInWorkbench(file);
+				} else if (serverPort > 0 && webView != null) {
 					loadWorkbench(folder, file);
 				} else {
 					pendingFolder = folder;
@@ -145,6 +147,26 @@ public final class MainActivity extends Activity implements ServerService.Listen
 				}
 			});
 		}, "open-file").start();
+	}
+
+	/**
+	 * Opens a file in an editor of the loaded workbench (vscodeOpenFile, see
+	 * src/vs/code/browser/workbench/workbench.ts), or reloads it with the file (older server).
+	 */
+	private void openInWorkbench(String file) {
+		String uri = remoteUri(file);
+		String script = "typeof vscodeOpenFile === 'function' ? (vscodeOpenFile(" + org.json.JSONObject.quote(uri) + "), true) : false";
+		webView.evaluateJavascript(script, result -> {
+			if (!"true".equals(result)) {
+				loadWorkbench(currentFolder(), file);
+			}
+		});
+	}
+
+	/** The URI of a file of the server in the workbench. */
+	private String remoteUri(String file) {
+		return new Uri.Builder().scheme("vscode-remote").encodedAuthority("127.0.0.1:" + serverPort)
+			.path(file).build().toString();
 	}
 
 	/** The folder of the loaded workbench (the "folder" parameter of its URL). */
@@ -554,8 +576,7 @@ public final class MainActivity extends Activity implements ServerService.Listen
 		}
 		if (file != null) {
 			// Opened by the workbench (environmentService#filesToOpenOrCreate), on the server
-			String uri = new Uri.Builder().scheme("vscode-remote").encodedAuthority("127.0.0.1:" + serverPort)
-				.path(file).build().toString();
+			String uri = remoteUri(file);
 			String payload = "[[\"openFile\"," + org.json.JSONObject.quote(uri) + "]]";
 			try {
 				url.append("&payload=").append(URLEncoder.encode(payload, "UTF-8"));

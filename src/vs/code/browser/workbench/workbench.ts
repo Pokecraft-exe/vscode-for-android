@@ -21,7 +21,7 @@ import { isFolderToOpen, isWorkspaceToOpen } from '../../../platform/window/comm
 import type { IWorkbenchConstructionOptions, IWorkspace, IWorkspaceProvider } from '../../../workbench/browser/web.api.js';
 import { AuthenticationSessionInfo } from '../../../workbench/services/authentication/browser/authenticationService.js';
 import type { IURLCallbackProvider } from '../../../workbench/services/url/browser/urlService.js';
-import { create } from '../../../workbench/workbench.web.main.internal.js';
+import { commands, create } from '../../../workbench/workbench.web.main.internal.js';
 
 interface ISecretStorageCrypto {
 	seal(data: string): Promise<string>;
@@ -630,4 +630,9 @@ function readCookie(name: string): string | undefined {
 			? undefined /* with a remote without embedder-preferred storage, store on the remote */
 			: new LocalStorageSecretStorageProvider(secretStorageCrypto),
 	});
+
+	// Opens a file in this window, for the app that embeds the workbench (VS Code for Android:
+	// "Open with" from a file manager adds an editor instead of reloading the workbench)
+	(mainWindow as unknown as { vscodeOpenFile?: (uri: string) => Promise<unknown> }).vscodeOpenFile =
+		uri => commands.executeCommand('vscode.open', URI.parse(uri));
 })();
