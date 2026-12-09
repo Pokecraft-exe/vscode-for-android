@@ -79,6 +79,21 @@
 				android:minHeight="300dp" />
 		</activity>
 
+		<!-- Other windows of VS Code (File > New Window...), see MainActivity#openWindow -->
+		<activity
+			android:name=".WindowActivity"
+			android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|locale|layoutDirection"
+			android:documentLaunchMode="always"
+			android:exported="false"
+			android:windowSoftInputMode="adjustResize|stateHidden">
+			<layout
+				android:defaultWidth="1280dp"
+				android:defaultHeight="800dp"
+				android:gravity="center"
+				android:minWidth="400dp"
+				android:minHeight="300dp" />
+		</activity>
+
 		<service
 			android:name=".ServerService"
 			android:exported="false"

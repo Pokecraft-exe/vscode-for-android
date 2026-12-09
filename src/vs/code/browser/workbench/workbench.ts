@@ -641,7 +641,7 @@ function readCookie(name: string): string | undefined {
 
 	// Developer tools in the page, shown by the app that embeds the workbench (VS Code for Android:
 	// the WebView has no developer tools of its own on the device)
-	if (/; wv\)/.test(navigator.userAgent)) {
+	if (/ VSCodeAndroid\b/.test(navigator.userAgent)) {
 		registerAction2(class extends Action2 {
 			constructor() {
 				super({

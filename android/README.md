@@ -106,6 +106,9 @@ créée par l'application.
   appel) ; ailleurs, ou si Termux n'est pas joignable, le git inclus dans l'application. C'est un
   script de l'APK (`lib/<abi>/libtermuxgit.so`, voir [`runtime/termux-git.sh`](runtime/termux-git.sh)),
   réglé dans `git.path` à chaque lancement.
+- **Nouvelle fenêtre** (Fichier > Nouvelle fenêtre, ouvrir un dossier dans une nouvelle fenêtre) :
+  une vraie fenêtre Android, à côté en écran partagé ou en fenêtre séparée dans DeX, reliée au même
+  serveur. Retour deux fois ferme cette fenêtre seulement.
 - **Outils de développement** : « Developer: Toggle Developer Tools » (palette de commandes) affiche
   [Eruda](https://github.com/liriliri/eruda) dans la page de VS Code (console, éléments, réseau,
   stockage). Les webviews (extensions) s'inspectent avec Chrome depuis un ordinateur

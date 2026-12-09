@@ -63,7 +63,7 @@ import java.nio.charset.StandardCharsets;
  * a full-screen WebView, with tablet integration (extra keys, clipboard, downloads,
  * file uploads, hardware keyboards and mice).
  */
-public final class MainActivity extends Activity implements ServerService.Listener, ExtraKeysView.Actions {
+public class MainActivity extends Activity implements ServerService.Listener, ExtraKeysView.Actions {
 
 	private static final String TAG = "VsDroid";
 	private static final int REQUEST_FILE_CHOOSER = 1;
@@ -90,6 +90,9 @@ public final class MainActivity extends Activity implements ServerService.Listen
 	private boolean fullscreen;
 	private long lastBackPress;
 	private boolean quitRequested;
+	/** The page of a window opened by VS Code (WindowActivity), null in the main window. */
+	private String windowUrl;
+	static final String EXTRA_WINDOW_URL = "io.vsdroid.WINDOW_URL";
 	private String pendingFolder;
 	private String pendingFile;
 
@@ -103,9 +106,39 @@ public final class MainActivity extends Activity implements ServerService.Listen
 			return;
 		}
 
+		windowUrl = getIntent().getStringExtra(EXTRA_WINDOW_URL);
+		if (windowUrl != null) {
+			// Another window of VS Code (File > New Window...): the server is already running
+			startServer();
+			return;
+		}
 		openFromIntent(getIntent());
 		requestStoragePermission();
 		install();
+	}
+
+	/**
+	 * Opens a workbench page (New Window, Open Folder in a new window...) in a window of its
+	 * own: a new task, next to this one in split screen or as another window in DeX.
+	 */
+	private void openWindow(Uri uri) {
+		Intent intent = new Intent(this, WindowActivity.class)
+			.putExtra(EXTRA_WINDOW_URL, uri.toString())
+			.addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT | Intent.FLAG_ACTIVITY_MULTIPLE_TASK
+				| Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_LAUNCH_ADJACENT);
+		startActivity(intent);
+	}
+
+	/** The page of this window, on the current port of the server (it changes on restarts). */
+	private String windowUrlForServer() {
+		Uri uri = Uri.parse(windowUrl);
+		Uri.Builder builder = uri.buildUpon().encodedAuthority("127.0.0.1:" + serverPort).clearQuery();
+		for (String name : uri.getQueryParameterNames()) {
+			if (!"tkn".equals(name)) {
+				builder.appendQueryParameter(name, uri.getQueryParameter(name));
+			}
+		}
+		return builder.appendQueryParameter("tkn", serverToken).build().toString();
 	}
 
 	@Override
@@ -312,7 +345,8 @@ public final class MainActivity extends Activity implements ServerService.Listen
 		settings.setOffscreenPreRaster(true);
 		settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
 		// A desktop-like user agent: tablets get the full workbench, not a mobile layout
-		settings.setUserAgentString(settings.getUserAgentString().replace(" Mobile", "").replace("; wv)", ")"));
+		// (VSCodeAndroid: the workbench shows the developer tools of the app, see workbench.ts)
+		settings.setUserAgentString(settings.getUserAgentString().replace(" Mobile", "").replace("; wv)", ")") + " VSCodeAndroid");
 
 		CookieManager.getInstance().setAcceptCookie(true);
 		CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
@@ -357,7 +391,11 @@ public final class MainActivity extends Activity implements ServerService.Listen
 					showStatus(getString(R.string.starting_server), true);
 					view.postDelayed(() -> {
 						if (ServerService.getState() == ServerService.State.RUNNING && serverPort > 0) {
-							loadWorkbench(currentFolder(), null);
+							if (windowUrl != null) {
+								webView.loadUrl(windowUrlForServer());
+							} else {
+								loadWorkbench(currentFolder(), null);
+							}
 						}
 					}, 1500);
 				}
@@ -385,7 +423,8 @@ public final class MainActivity extends Activity implements ServerService.Listen
 						}
 						handled = true;
 						if (isServerUrl(uri)) {
-							webView.loadUrl(uri.toString());
+							// window.open of the workbench: a new window, the page stays as it is
+							openWindow(uri);
 						} else {
 							openExternallyIfNeeded(uri);
 						}
@@ -538,6 +577,12 @@ public final class MainActivity extends Activity implements ServerService.Listen
 				serverToken = token;
 				if (bridge == null) {
 					bridge = new WebBridge(this, editable -> updateExtraKeys(), this::toggleDevTools);
+				}
+				if (windowUrl != null) {
+					if (!pageLoaded || changed) {
+						webView.loadUrl(windowUrlForServer());
+					}
+					break;
 				}
 				if (!pageLoaded || changed || pendingFolder != null || pendingFile != null) {
 					loadWorkbench(pendingFolder, pendingFile);
@@ -716,7 +761,12 @@ public final class MainActivity extends Activity implements ServerService.Listen
 		// Back closes menus, dialogs, the find widget... like Escape. Twice to close VS Code.
 		long now = SystemClock.uptimeMillis();
 		if (now - lastBackPress < 1500) {
-			askToClose();
+			if (windowUrl != null) {
+				// Another window: closes it, the server keeps running for the other ones
+				finishAndRemoveTask();
+			} else {
+				askToClose();
+			}
 			return;
 		}
 		lastBackPress = now;
