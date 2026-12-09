@@ -644,9 +644,13 @@ public final class MainActivity extends Activity implements ServerService.Listen
 		if (keyCode == event.getKeyCode()) {
 			return event;
 		}
-		// No scan code: the browser takes the key position from the key code
+		// No scan code: the browser takes the key position (KeyboardEvent.code) from the key
+		// code. The device of the on-screen keyboard (its layout is QWERTY): the browser takes
+		// the character (KeyboardEvent.key) from the layout of the device, which must match the
+		// key code, otherwise VS Code reads the character of the other layout at this position
+		// (Ctrl+Z read as Ctrl+W on AZERTY, which closes the editor)
 		return new KeyEvent(event.getDownTime(), event.getEventTime(), event.getAction(), keyCode, event.getRepeatCount(),
-			event.getMetaState(), event.getDeviceId(), 0, event.getFlags(), event.getSource());
+			event.getMetaState(), KeyCharacterMap.VIRTUAL_KEYBOARD, 0, event.getFlags(), event.getSource());
 	}
 
 	@Override
