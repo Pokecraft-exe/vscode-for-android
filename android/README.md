@@ -106,6 +106,10 @@ créée par l'application.
   appel) ; ailleurs, ou si Termux n'est pas joignable, le git inclus dans l'application. C'est un
   script de l'APK (`lib/<abi>/libtermuxgit.so`, voir [`runtime/termux-git.sh`](runtime/termux-git.sh)),
   réglé dans `git.path` à chaque lancement.
+- **Ouvrir avec VS Code** : tout fichier ou dossier d'un gestionnaire de fichiers. Un dossier devient
+  l'espace de travail ; un fichier s'ouvre dans l'espace de travail actuel. Si le serveur ne peut pas
+  lire le fichier à sa place, il ouvre une copie, réécrite dans l'original à chaque enregistrement
+  quand l'application d'origine le permet (voir `FileOpener.java`).
 - **C/C++** : complétion et diagnostics avec l'extension **clangd** (Open VSX,
   `llvm-vs-code-extensions.vscode-clangd`) et le clangd de Termux (`pkg install clang`, en mode
   module Termux). `clangd.path` pointe vers un script de l'APK (`lib/<abi>/libtermuxclangd.so`, voir

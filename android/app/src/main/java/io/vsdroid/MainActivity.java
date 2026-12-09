@@ -90,6 +90,7 @@ public final class MainActivity extends Activity implements ServerService.Listen
 	private boolean fullscreen;
 	private long lastBackPress;
 	private String pendingFolder;
+	private String pendingFile;
 
 	@Override
 	protected void onCreate(Bundle savedInstanceState) {
@@ -101,7 +102,7 @@ public final class MainActivity extends Activity implements ServerService.Listen
 			return;
 		}
 
-		pendingFolder = folderFromIntent(getIntent());
+		openFromIntent(getIntent());
 		requestStoragePermission();
 		install();
 	}
@@ -115,12 +116,40 @@ public final class MainActivity extends Activity implements ServerService.Listen
 			bridge.notificationClicked(notification);
 			return;
 		}
-		String folder = folderFromIntent(intent);
-		if (folder != null && serverPort > 0) {
-			loadWorkbench(folder);
-		} else if (folder != null) {
-			pendingFolder = folder;
+		openFromIntent(intent);
+	}
+
+	/**
+	 * "Open with VS Code" from a file manager: a folder is opened as the workspace, a file in
+	 * the current workspace (the workbench is reloaded with it, unsaved changes are kept).
+	 */
+	private void openFromIntent(Intent intent) {
+		if (!FileOpener.isOpenIntent(intent)) {
+			return;
 		}
+		new Thread(() -> {
+			FileOpener.Target target = FileOpener.resolve(this, intent);
+			runOnUiThread(() -> {
+				if (target == null) {
+					Toast.makeText(this, R.string.open_file_failed, Toast.LENGTH_LONG).show();
+					return;
+				}
+				String folder = target.isFolder ? target.path : (pageLoaded ? currentFolder() : pendingFolder);
+				String file = target.isFolder ? null : target.path;
+				if (serverPort > 0 && webView != null) {
+					loadWorkbench(folder, file);
+				} else {
+					pendingFolder = folder;
+					pendingFile = file;
+				}
+			});
+		}, "open-file").start();
+	}
+
+	/** The folder of the loaded workbench (the "folder" parameter of its URL). */
+	private String currentFolder() {
+		String url = webView != null ? webView.getUrl() : null;
+		return url != null ? Uri.parse(url).getQueryParameter("folder") : null;
 	}
 
 	@Override
@@ -302,7 +331,7 @@ public final class MainActivity extends Activity implements ServerService.Listen
 					showStatus(getString(R.string.starting_server), true);
 					view.postDelayed(() -> {
 						if (ServerService.getState() == ServerService.State.RUNNING && serverPort > 0) {
-							loadWorkbench(null);
+							loadWorkbench(currentFolder(), null);
 						}
 					}, 1500);
 				}
@@ -484,9 +513,10 @@ public final class MainActivity extends Activity implements ServerService.Listen
 				if (bridge == null) {
 					bridge = new WebBridge(this, editable -> updateExtraKeys());
 				}
-				if (!pageLoaded || changed || pendingFolder != null) {
-					loadWorkbench(pendingFolder);
+				if (!pageLoaded || changed || pendingFolder != null || pendingFile != null) {
+					loadWorkbench(pendingFolder, pendingFile);
 					pendingFolder = null;
+					pendingFile = null;
 				}
 				if (termux == null) {
 					// The terminal runs in Termux: offer to install or set it up, or start its SSH server
@@ -508,7 +538,7 @@ public final class MainActivity extends Activity implements ServerService.Listen
 		}
 	}
 
-	private void loadWorkbench(String folder) {
+	private void loadWorkbench(String folder, String file) {
 		// Secrets (GitHub sign-in...) kept encrypted across restarts, see SecretKeyEndpoint
 		SecretKeyEndpoint.setCookie(serverPort);
 		StringBuilder url = new StringBuilder("http://127.0.0.1:").append(serverPort).append("/?tkn=").append(serverToken);
@@ -519,20 +549,18 @@ public final class MainActivity extends Activity implements ServerService.Listen
 				// UTF-8 is always supported
 			}
 		}
+		if (file != null) {
+			// Opened by the workbench (environmentService#filesToOpenOrCreate), on the server
+			String uri = new Uri.Builder().scheme("vscode-remote").encodedAuthority("127.0.0.1:" + serverPort)
+				.path(file).build().toString();
+			String payload = "[[\"openFile\"," + org.json.JSONObject.quote(uri) + "]]";
+			try {
+				url.append("&payload=").append(URLEncoder.encode(payload, "UTF-8"));
+			} catch (Exception ignored) {
+				// UTF-8 is always supported
+			}
+		}
 		webView.loadUrl(url.toString());
-	}
-
-	/** Folder to open for "Open with VS Code" from a file manager. */
-	private static String folderFromIntent(Intent intent) {
-		if (intent == null || intent.getData() == null || !"file".equals(intent.getData().getScheme())) {
-			return null;
-		}
-		String path = intent.getData().getPath();
-		if (path == null) {
-			return null;
-		}
-		File file = new File(path);
-		return file.isDirectory() ? file.getAbsolutePath() : file.getParent();
 	}
 
 	private void showStatus(String message, boolean indeterminate) {

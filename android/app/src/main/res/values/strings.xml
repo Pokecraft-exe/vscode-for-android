@@ -32,4 +32,5 @@
 	<string name="termux_module_title">Install VS Code as a Termux module</string>
 	<string name="termux_module_message">Your Termux (from GitHub) accepts VS Code as a module: VS Code then uses Termux directly (terminal, git, ~/.vsworkspaces), without SSH and without Termux running. This VS Code is a standalone APK. In Termux: cd ~/vscode-for-android/android and make redo-apk TERMUX_MODULE=1. Then uninstall this VS Code (Android doesn\'t let an installed app join Termux) and install VSCode-…-termux.apk.</string>
 	<string name="notification_channel_vscode">VS Code notifications</string>
+	<string name="open_file_failed">Could not open this file with VS Code</string>
 </resources>
