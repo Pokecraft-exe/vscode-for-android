@@ -31,4 +31,8 @@
 	<string name="termux_module_message">Votre Termux (version GitHub) accepte VS Code comme module : VS Code utilise alors Termux directement (terminal, git, ~/.vsworkspaces), sans SSH et sans que Termux soit ouvert. Ce VS Code est un APK autonome. Dans Termux : cd ~/vscode-for-android/android puis make redo-apk TERMUX_MODULE=1. Désinstallez ensuite ce VS Code (Android ne laisse pas une application installée rejoindre Termux) et installez VSCode-…-termux.apk.</string>
 	<string name="notification_channel_vscode">Notifications de VS Code</string>
 	<string name="open_file_failed">Impossible d\'ouvrir ce fichier avec VS Code</string>
+	<string name="close_title">Fermer VS Code ?</string>
+	<string name="close_message">Quitter arrête le serveur de VS Code (et les terminaux et tâches en cours). Garder ouvert le laisse en arrière-plan : VS Code se rouvre là où vous en étiez. Il peut être arrêté depuis sa notification.</string>
+	<string name="close_quit">Quitter</string>
+	<string name="close_keep">Garder ouvert</string>
 </resources>

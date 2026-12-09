@@ -126,7 +126,7 @@ public final class ServerService extends Service {
 	/** VS Code was swiped away from the recent apps: the server stops with it. */
 	@Override
 	public void onTaskRemoved(Intent rootIntent) {
-		stopSelf();
+		// Keeps running (stopped by "Quit" when leaving VS Code, or from the notification)
 		super.onTaskRemoved(rootIntent);
 	}
 

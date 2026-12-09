@@ -33,4 +33,8 @@
 	<string name="termux_module_message">Your Termux (from GitHub) accepts VS Code as a module: VS Code then uses Termux directly (terminal, git, ~/.vsworkspaces), without SSH and without Termux running. This VS Code is a standalone APK. In Termux: cd ~/vscode-for-android/android and make redo-apk TERMUX_MODULE=1. Then uninstall this VS Code (Android doesn\'t let an installed app join Termux) and install VSCode-…-termux.apk.</string>
 	<string name="notification_channel_vscode">VS Code notifications</string>
 	<string name="open_file_failed">Could not open this file with VS Code</string>
+	<string name="close_title">Close VS Code?</string>
+	<string name="close_message">Quit stops the server of VS Code (open terminals and tasks too). Keep running leaves it in the background: VS Code opens again where you were. It can be stopped from its notification.</string>
+	<string name="close_quit">Quit</string>
+	<string name="close_keep">Keep running</string>
 </resources>

@@ -89,6 +89,7 @@ public final class MainActivity extends Activity implements ServerService.Listen
 	private boolean imeVisible;
 	private boolean fullscreen;
 	private long lastBackPress;
+	private boolean quitRequested;
 	private String pendingFolder;
 	private String pendingFile;
 
@@ -155,8 +156,10 @@ public final class MainActivity extends Activity implements ServerService.Listen
 	@Override
 	protected void onDestroy() {
 		ServerService.removeListener(this);
-		if (isFinishing()) {
-			// VS Code is closed (not recreated): its server stops too
+		if (isFinishing() && quitRequested) {
+			// "Quit" in the dialog of the back button: the server stops too. Otherwise (window
+			// closed, removed from the recent apps...) it keeps running, stopped from its
+			// notification, so that VS Code opens again where it was
 			ServerService.stop(this);
 		}
 		if (webView != null) {
@@ -678,7 +681,7 @@ public final class MainActivity extends Activity implements ServerService.Listen
 		// key code, otherwise VS Code reads the character of the other layout at this position
 		// (Ctrl+Z read as Ctrl+W on AZERTY, which closes the editor)
 		return new KeyEvent(event.getDownTime(), event.getEventTime(), event.getAction(), keyCode, event.getRepeatCount(),
-			event.getMetaState(), KeyCharacterMap.VIRTUAL_KEYBOARD, 0, event.getFlags(), event.getSource());
+			event.getMetaState(), event.getDeviceId(), 0, event.getFlags(), event.getSource());
 	}
 
 	@Override
@@ -688,16 +691,29 @@ public final class MainActivity extends Activity implements ServerService.Listen
 			super.onBackPressed();
 			return;
 		}
-		// Back closes menus, dialogs, the find widget... like Escape. Twice to leave.
+		// Back closes menus, dialogs, the find widget... like Escape. Twice to close VS Code.
 		long now = SystemClock.uptimeMillis();
 		if (now - lastBackPress < 1500) {
-			// Closes VS Code, and its server with it (see onDestroy)
-			finishAndRemoveTask();
+			askToClose();
 			return;
 		}
 		lastBackPress = now;
 		webView.sendKey(KeyEvent.KEYCODE_ESCAPE, 0);
 		Toast.makeText(this, R.string.press_back_again, Toast.LENGTH_SHORT).show();
+	}
+
+	/** Quit VS Code (and stop its server), or keep it running in the background. */
+	private void askToClose() {
+		new android.app.AlertDialog.Builder(this)
+			.setTitle(R.string.close_title)
+			.setMessage(R.string.close_message)
+			.setPositiveButton(R.string.close_quit, (dialog, which) -> {
+				quitRequested = true;
+				finishAndRemoveTask();
+			})
+			.setNeutralButton(R.string.close_keep, (dialog, which) -> moveTaskToBack(true))
+			.setNegativeButton(android.R.string.cancel, null)
+			.show();
 	}
 
 	// --- Permissions and activity results -------------------------------------------------

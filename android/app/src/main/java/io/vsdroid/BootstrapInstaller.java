@@ -317,6 +317,11 @@ public final class BootstrapInstaller {
 			// The app sends the shortcuts as the keys of a US keyboard (MainActivity#shortcutByLetter):
 			// the web workbench would otherwise guess the layout from the language of the device
 			settings.put("keyboard.layout", "us");
+			// ...and from their key code only (KeyboardEvent.keyCode, the key code of Android):
+			// the position (KeyboardEvent.code) and the character (KeyboardEvent.key) that the
+			// browser gives follow the layout of the physical keyboard (Ctrl+Z read as Ctrl+W
+			// on AZERTY, which closes the editor)
+			settings.put("keyboard.dispatch", "keyCode");
 
 			// GitHub sign-in (also for Copilot): this build has no client secret for the
 			// browser sign-in, and the device code sign-in (a code to enter on

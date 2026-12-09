@@ -106,6 +106,9 @@ créée par l'application.
   appel) ; ailleurs, ou si Termux n'est pas joignable, le git inclus dans l'application. C'est un
   script de l'APK (`lib/<abi>/libtermuxgit.so`, voir [`runtime/termux-git.sh`](runtime/termux-git.sh)),
   réglé dans `git.path` à chaque lancement.
+- **Fermer VS Code** : deux appuis sur retour demandent s'il faut quitter (le serveur s'arrête) ou
+  garder VS Code ouvert en arrière-plan. Une fenêtre fermée ou retirée des applications récentes
+  laisse tourner le serveur, qui s'arrête depuis sa notification.
 - **Ouvrir avec VS Code** : tout fichier ou dossier d'un gestionnaire de fichiers. Un dossier devient
   l'espace de travail ; un fichier s'ouvre dans l'espace de travail actuel. Si le serveur ne peut pas
   lire le fichier à sa place, il ouvre une copie, réécrite dans l'original à chaque enregistrement
