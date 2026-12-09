@@ -308,6 +308,12 @@ public final class BootstrapInstaller {
 			profiles.put("sh", new org.json.JSONObject().put("path", "/system/bin/sh").put("icon", "terminal"));
 			settings.put("terminal.integrated.profiles.linux", profiles);
 			settings.put("git.path", VsDroid.nativeExecutable(context, "libtermuxgit.so").getAbsolutePath());
+			// C/C++: the clangd extension (Open VSX: llvm-vs-code-extensions.vscode-clangd) with
+			// the clangd of Termux (see android/runtime/termux-clangd.sh). Its own download of
+			// clangd is built for the C library of Linux, which Android doesn't have.
+			settings.put("clangd.path", VsDroid.nativeExecutable(context, "libtermuxclangd.so").getAbsolutePath());
+			settings.put("clangd.checkUpdates", false);
+
 			// The app sends the shortcuts as the keys of a US keyboard (MainActivity#shortcutByLetter):
 			// the web workbench would otherwise guess the layout from the language of the device
 			settings.put("keyboard.layout", "us");

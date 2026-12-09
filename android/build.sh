@@ -447,6 +447,9 @@ step_bootstrap() {
 	sed "s|@@FILES@@|/data/data/$APP_ID/files|" "$SCRIPT_DIR/runtime/termux-git.sh" \
 		> "$BUILD_DIR/jniLibs-$ARCH/$ABI/libtermuxgit.so"
 	chmod 755 "$BUILD_DIR/jniLibs-$ARCH/$ABI/libtermuxgit.so"
+	# The clangd of VS Code (C/C++ completion, see android/runtime/termux-clangd.sh)
+	cp "$SCRIPT_DIR/runtime/termux-clangd.sh" "$BUILD_DIR/jniLibs-$ARCH/$ABI/libtermuxclangd.so"
+	chmod 755 "$BUILD_DIR/jniLibs-$ARCH/$ABI/libtermuxclangd.so"
 }
 
 # --- apk ---------------------------------------------------------------------------------

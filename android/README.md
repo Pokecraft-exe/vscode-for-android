@@ -106,6 +106,12 @@ créée par l'application.
   appel) ; ailleurs, ou si Termux n'est pas joignable, le git inclus dans l'application. C'est un
   script de l'APK (`lib/<abi>/libtermuxgit.so`, voir [`runtime/termux-git.sh`](runtime/termux-git.sh)),
   réglé dans `git.path` à chaque lancement.
+- **C/C++** : complétion et diagnostics avec l'extension **clangd** (Open VSX,
+  `llvm-vs-code-extensions.vscode-clangd`) et le clangd de Termux (`pkg install clang`, en mode
+  module Termux). `clangd.path` pointe vers un script de l'APK (`lib/<abi>/libtermuxclangd.so`, voir
+  [`runtime/termux-clangd.sh`](runtime/termux-clangd.sh)). L'extension C/C++ de Microsoft ne
+  fonctionne pas sur Android. Pour un projet avec makefile : `pkg install bear` puis `bear -- make`
+  génère `compile_commands.json`.
 - Les programmes inclus (bash, git, ssh…) sont lancés avec `/system/bin/linker64`, qu'Android autorise
   toujours, au lieu d'être exécutés directement (interdit depuis Android 10).
 
