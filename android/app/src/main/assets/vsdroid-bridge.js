@@ -119,6 +119,10 @@
 
 	window.__vsdroidDownload = download;
 
+	// Developer: Toggle Developer Tools (see src/vs/code/browser/workbench/workbench.ts): the app
+	// shows Eruda, developer tools in the page (elements, console, network, storage...)
+	window.vscodeToggleDevTools = () => bridge.postMessage(JSON.stringify({ type: 'devtools.toggle' }));
+
 	const originalClick = HTMLAnchorElement.prototype.click;
 	HTMLAnchorElement.prototype.click = function () {
 		if (this.hasAttribute('download') && /^(blob|data):/.test(this.href)) {

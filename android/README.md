@@ -106,6 +106,10 @@ créée par l'application.
   appel) ; ailleurs, ou si Termux n'est pas joignable, le git inclus dans l'application. C'est un
   script de l'APK (`lib/<abi>/libtermuxgit.so`, voir [`runtime/termux-git.sh`](runtime/termux-git.sh)),
   réglé dans `git.path` à chaque lancement.
+- **Outils de développement** : « Developer: Toggle Developer Tools » (palette de commandes) affiche
+  [Eruda](https://github.com/liriliri/eruda) dans la page de VS Code (console, éléments, réseau,
+  stockage). Les webviews (extensions) s'inspectent avec Chrome depuis un ordinateur
+  (`chrome://inspect`, débogage USB ou sans fil).
 - **Fermer VS Code** : deux appuis sur retour demandent s'il faut quitter (le serveur s'arrête) ou
   garder VS Code ouvert en arrière-plan. Une fenêtre fermée ou retirée des applications récentes
   laisse tourner le serveur, qui s'arrête depuis sa notification.

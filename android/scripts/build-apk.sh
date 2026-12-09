@@ -149,6 +149,18 @@ fi
 sed "s|<manifest |<manifest $MANIFEST_ATTRIBUTES|" "$SRC/AndroidManifest.xml" > "$OUT/AndroidManifest.xml"
 # The small assets go through aapt2; the bootstrap is added uncompressed afterwards
 cp "$SRC/assets/"* "$OUT/assets/"
+# Developer tools of the page (Developer: Toggle Developer Tools): Eruda (MIT), from npm
+ERUDA_VERSION=3.4.3
+ERUDA_SHA256=1506a5304d408a8a89ca3ebf0663926c49606d20efccc88908360b2e0606bcdc
+ERUDA_TGZ="$BUILD_DIR/eruda-$ERUDA_VERSION.tgz"
+if [ ! -s "$ERUDA_TGZ" ] || ! echo "$ERUDA_SHA256  $ERUDA_TGZ" | sha256sum -c --status; then
+	log "Downloading Eruda $ERUDA_VERSION"
+	curl -fsSL -o "$ERUDA_TGZ.part" "https://registry.npmjs.org/eruda/-/eruda-$ERUDA_VERSION.tgz" \
+		|| die "Could not download Eruda"
+	echo "$ERUDA_SHA256  $ERUDA_TGZ.part" | sha256sum -c --status || die "Eruda: unexpected checksum"
+	mv "$ERUDA_TGZ.part" "$ERUDA_TGZ"
+fi
+tar -xzOf "$ERUDA_TGZ" package/eruda.js > "$OUT/assets/eruda.js"
 LINK_ARGS=()
 [ "$DEBUG" = true ] && LINK_ARGS+=(--debug-mode)
 "$AAPT2" link -o "$OUT/base.apk" \

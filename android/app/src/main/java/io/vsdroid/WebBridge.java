@@ -54,11 +54,13 @@ final class WebBridge {
 	private final Activity activity;
 	private WebMessagePort currentPort;
 	private final FocusListener focusListener;
+	private final Runnable devToolsListener;
 	private String script;
 
-	WebBridge(Activity activity, FocusListener focusListener) {
+	WebBridge(Activity activity, FocusListener focusListener, Runnable devToolsListener) {
 		this.activity = activity;
 		this.focusListener = focusListener;
+		this.devToolsListener = devToolsListener;
 	}
 
 	/** Injects the bridge in the page that has loaded, if it comes from the given origin. */
@@ -156,6 +158,9 @@ final class WebBridge {
 					break;
 				case "notification.close":
 					((NotificationManager) activity.getSystemService(Context.NOTIFICATION_SERVICE)).cancel(request.optInt("nid"));
+					break;
+				case "devtools.toggle":
+					devToolsListener.run();
 					break;
 				case "focus":
 					focusListener.onEditableFocusChanged(request.optBoolean("editable"));

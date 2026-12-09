@@ -35,4 +35,5 @@
 	<string name="close_message">Quitter arrête le serveur de VS Code (et les terminaux et tâches en cours). Garder ouvert le laisse en arrière-plan : VS Code se rouvre là où vous en étiez. Il peut être arrêté depuis sa notification.</string>
 	<string name="close_quit">Quitter</string>
 	<string name="close_keep">Garder ouvert</string>
+	<string name="devtools_missing">Les outils de développement ne sont pas inclus dans cette version de l\'application</string>
 </resources>

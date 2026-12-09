@@ -37,4 +37,5 @@
 	<string name="close_message">Quit stops the server of VS Code (open terminals and tasks too). Keep running leaves it in the background: VS Code opens again where you were. It can be stopped from its notification.</string>
 	<string name="close_quit">Quit</string>
 	<string name="close_keep">Keep running</string>
+	<string name="devtools_missing">The developer tools are not in this build of the app</string>
 </resources>

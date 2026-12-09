@@ -316,7 +316,8 @@ public final class MainActivity extends Activity implements ServerService.Listen
 
 		CookieManager.getInstance().setAcceptCookie(true);
 		CookieManager.getInstance().setAcceptThirdPartyCookies(webView, true);
-		WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
+		// Chrome DevTools from a computer (chrome://inspect, with adb): VS Code and its webviews
+		WebView.setWebContentsDebuggingEnabled(true);
 
 		webView.setFocusable(true);
 		webView.setFocusableInTouchMode(true);
@@ -536,7 +537,7 @@ public final class MainActivity extends Activity implements ServerService.Listen
 				serverPort = port;
 				serverToken = token;
 				if (bridge == null) {
-					bridge = new WebBridge(this, editable -> updateExtraKeys());
+					bridge = new WebBridge(this, editable -> updateExtraKeys(), this::toggleDevTools);
 				}
 				if (!pageLoaded || changed || pendingFolder != null || pendingFile != null) {
 					loadWorkbench(pendingFolder, pendingFile);
@@ -721,6 +722,34 @@ public final class MainActivity extends Activity implements ServerService.Listen
 		lastBackPress = now;
 		webView.sendKey(KeyEvent.KEYCODE_ESCAPE, 0);
 		Toast.makeText(this, R.string.press_back_again, Toast.LENGTH_SHORT).show();
+	}
+
+	/**
+	 * Developer tools of the page: Eruda (assets/eruda.js, see android/scripts/build-apk.sh),
+	 * loaded on first use. Pages of webviews (extensions...) are in other frames: they are
+	 * inspected with chrome://inspect from a computer (adb), see onCreate.
+	 */
+	private void toggleDevTools() {
+		String source;
+		try (java.io.InputStream in = getAssets().open("eruda.js")) {
+			java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+			byte[] buffer = new byte[64 * 1024];
+			int read;
+			while ((read = in.read(buffer)) != -1) {
+				out.write(buffer, 0, read);
+			}
+			source = out.toString("UTF-8");
+		} catch (java.io.IOException e) {
+			Toast.makeText(this, R.string.devtools_missing, Toast.LENGTH_LONG).show();
+			return;
+		}
+		// evaluateJavascript is not subject to the Content Security Policy of the workbench
+		String script = "(function () {"
+			+ "if (!window.eruda) {" + source + "\n;eruda.init({ tool: ['console', 'elements', 'network', 'resources', 'sources', 'info'] }); window.__vsdroidDevTools = false; }"
+			+ "window.__vsdroidDevTools = !window.__vsdroidDevTools;"
+			+ "if (window.__vsdroidDevTools) { eruda.show(); } else { eruda.hide(); }"
+			+ "})()";
+		webView.evaluateJavascript(script, null);
 	}
 
 	/** Quit VS Code (and stop its server), or keep it running in the background. */

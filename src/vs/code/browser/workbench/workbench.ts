@@ -18,6 +18,9 @@ import { URI, UriComponents } from '../../../base/common/uri.js';
 import product from '../../../platform/product/common/product.js';
 import { ISecretStorageProvider } from '../../../platform/secrets/common/secrets.js';
 import { isFolderToOpen, isWorkspaceToOpen } from '../../../platform/window/common/window.js';
+import { localize2 } from '../../../nls.js';
+import { Action2, registerAction2 } from '../../../platform/actions/common/actions.js';
+import { Categories } from '../../../platform/action/common/actionCommonCategories.js';
 import type { IWorkbenchConstructionOptions, IWorkspace, IWorkspaceProvider } from '../../../workbench/browser/web.api.js';
 import { AuthenticationSessionInfo } from '../../../workbench/services/authentication/browser/authenticationService.js';
 import type { IURLCallbackProvider } from '../../../workbench/services/url/browser/urlService.js';
@@ -635,4 +638,22 @@ function readCookie(name: string): string | undefined {
 	// "Open with" from a file manager adds an editor instead of reloading the workbench)
 	(mainWindow as unknown as { vscodeOpenFile?: (uri: string) => Promise<unknown> }).vscodeOpenFile =
 		uri => commands.executeCommand('vscode.open', URI.parse(uri));
+
+	// Developer tools in the page, shown by the app that embeds the workbench (VS Code for Android:
+	// the WebView has no developer tools of its own on the device)
+	if (/; wv\)/.test(navigator.userAgent)) {
+		registerAction2(class extends Action2 {
+			constructor() {
+				super({
+					id: 'workbench.action.toggleDevTools',
+					title: localize2('toggleDevTools', "Toggle Developer Tools"),
+					category: Categories.Developer,
+					f1: true
+				});
+			}
+			run(): void {
+				(mainWindow as unknown as { vscodeToggleDevTools?: () => void }).vscodeToggleDevTools?.();
+			}
+		});
+	}
 })();
