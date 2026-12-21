@@ -55,6 +55,12 @@ souvent installer l'outil équivalent via les paquets Termux (voir `VSDROID_EXTR
   avec répétition, `HOME`/`END`/`PGUP`/`PGDN`/`DEL`, palette de commandes (`⌘`), ouverture
   rapide (`📄`), terminal (`>_`), plein écran (`⛶`), masquer le clavier (`⌨`).
   Elle se masque automatiquement avec un clavier physique.
+- **Clavier virtuel** : réglage `android.virtualKeyboard` de VS Code (section « Android ») :
+  `auto` (par défaut) le masque tant qu'un clavier physique est connecté, `never` ne l'affiche
+  jamais, `always` laisse Android décider.
+- **Disposition du clavier physique** : les raccourcis sont reconnus par touche, quelle que soit
+  la disposition (AZERTY…). `keyboard.layout` et `keyboard.dispatch` ne sont que des valeurs par
+  défaut : un choix dans les réglages de l'utilisateur est conservé.
 - Clavier physique et souris/trackpad : raccourcis VS Code, clic droit, survol, défilement.
 - Bouton retour = `Échap` (ferme menus, widgets…), deux fois pour quitter. `F11` = plein écran.
 - Le serveur continue de tourner en arrière-plan (notification avec bouton *Arrêter*).

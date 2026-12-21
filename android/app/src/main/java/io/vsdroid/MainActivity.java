@@ -100,6 +100,7 @@ public class MainActivity extends Activity implements ServerService.Listener, Ex
 	protected void onCreate(Bundle savedInstanceState) {
 		super.onCreate(savedInstanceState);
 		buildLayout();
+		applyVirtualKeyboardMode();
 
 		if (!VsDroid.isSupportedLocation(this)) {
 			showError(getString(R.string.unsupported_user, VsDroid.filesDir(this).getPath()), false);
@@ -255,6 +256,9 @@ public class MainActivity extends Activity implements ServerService.Listener, Ex
 			if (visibleNow != imeVisible) {
 				imeVisible = visibleNow;
 				updateExtraKeys();
+			}
+			if (visibleNow && isVirtualKeyboardBlocked()) {
+				hideKeyboard();
 			}
 		});
 
@@ -576,7 +580,7 @@ public class MainActivity extends Activity implements ServerService.Listener, Ex
 				serverPort = port;
 				serverToken = token;
 				if (bridge == null) {
-					bridge = new WebBridge(this, editable -> updateExtraKeys(), this::toggleDevTools);
+					bridge = new WebBridge(this, editable -> updateExtraKeys(), this::toggleDevTools, this::setVirtualKeyboardMode);
 				}
 				if (windowUrl != null) {
 					if (!pageLoaded || changed) {
@@ -686,11 +690,42 @@ public class MainActivity extends Activity implements ServerService.Listener, Ex
 	@Override
 	public void onConfigurationChanged(Configuration newConfig) {
 		super.onConfigurationChanged(newConfig);
+		// A physical keyboard was connected or disconnected
+		applyVirtualKeyboardMode();
 		updateExtraKeys();
+	}
+
+	/** Setting android.virtualKeyboard of VS Code (see workbench.ts), kept for the next launches. */
+	private void setVirtualKeyboardMode(String mode) {
+		getSharedPreferences("settings", MODE_PRIVATE).edit().putString("virtualKeyboard", mode).apply();
+		applyVirtualKeyboardMode();
+	}
+
+	/** auto: hidden while a physical keyboard is connected; never: always hidden; always: Android decides. */
+	private boolean isVirtualKeyboardBlocked() {
+		String mode = getSharedPreferences("settings", MODE_PRIVATE).getString("virtualKeyboard", "auto");
+		return "never".equals(mode) || ("auto".equals(mode) && hasHardwareKeyboard());
+	}
+
+	/**
+	 * The page asks Android for the keyboard when an input gets the focus: it is hidden as soon
+	 * as it shows (see the layout listener), without resizing the page meanwhile. The input
+	 * method stays connected, so the physical keyboard types like before (accents...).
+	 */
+	private void applyVirtualKeyboardMode() {
+		boolean blocked = isVirtualKeyboardBlocked();
+		getWindow().setSoftInputMode((blocked ? WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+			: WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE) | WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
+		if (blocked && imeVisible) {
+			hideKeyboard();
+		}
 	}
 
 	@Override
 	public void hideKeyboard() {
+		if (webView == null) {
+			return;
+		}
 		InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
 		imm.hideSoftInputFromWindow(webView.getWindowToken(), 0);
 	}

@@ -55,12 +55,18 @@ final class WebBridge {
 	private WebMessagePort currentPort;
 	private final FocusListener focusListener;
 	private final Runnable devToolsListener;
+	private final VirtualKeyboardListener virtualKeyboardListener;
+
+	interface VirtualKeyboardListener {
+		void onVirtualKeyboardModeChanged(String mode);
+	}
 	private String script;
 
-	WebBridge(Activity activity, FocusListener focusListener, Runnable devToolsListener) {
+	WebBridge(Activity activity, FocusListener focusListener, Runnable devToolsListener, VirtualKeyboardListener virtualKeyboardListener) {
 		this.activity = activity;
 		this.focusListener = focusListener;
 		this.devToolsListener = devToolsListener;
+		this.virtualKeyboardListener = virtualKeyboardListener;
 	}
 
 	/** Injects the bridge in the page that has loaded, if it comes from the given origin. */
@@ -161,6 +167,9 @@ final class WebBridge {
 					break;
 				case "devtools.toggle":
 					devToolsListener.run();
+					break;
+				case "keyboard.virtual":
+					virtualKeyboardListener.onVirtualKeyboardModeChanged(request.optString("mode", "auto"));
 					break;
 				case "focus":
 					focusListener.onEditableFocusChanged(request.optBoolean("editable"));

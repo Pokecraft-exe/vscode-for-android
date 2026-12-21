@@ -314,14 +314,13 @@ public final class BootstrapInstaller {
 			settings.put("clangd.path", VsDroid.nativeExecutable(context, "libtermuxclangd.so").getAbsolutePath());
 			settings.put("clangd.checkUpdates", false);
 
-			// The app sends the shortcuts as the keys of a US keyboard (MainActivity#shortcutByLetter):
-			// the web workbench would otherwise guess the layout from the language of the device
-			settings.put("keyboard.layout", "us");
-			// ...and from their key code only (KeyboardEvent.keyCode, the key code of Android):
-			// the position (KeyboardEvent.code) and the character (KeyboardEvent.key) that the
-			// browser gives follow the layout of the physical keyboard (Ctrl+Z read as Ctrl+W
-			// on AZERTY, which closes the editor)
-			settings.put("keyboard.dispatch", "keyCode");
+			// The keyboard settings are defaults of the workbench (configurationDefaults, see
+			// src/vs/code/browser/workbench/workbench.ts): earlier versions set them here, where
+			// they overrode the layout chosen by the user (keyboard.dispatch is ignored here)
+			if ("us".equals(settings.optString("keyboard.layout"))) {
+				settings.remove("keyboard.layout");
+			}
+			settings.remove("keyboard.dispatch");
 
 			// GitHub sign-in (also for Copilot): this build has no client secret for the
 			// browser sign-in, and the device code sign-in (a code to enter on

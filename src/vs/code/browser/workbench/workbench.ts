@@ -18,9 +18,13 @@ import { URI, UriComponents } from '../../../base/common/uri.js';
 import product from '../../../platform/product/common/product.js';
 import { ISecretStorageProvider } from '../../../platform/secrets/common/secrets.js';
 import { isFolderToOpen, isWorkspaceToOpen } from '../../../platform/window/common/window.js';
-import { localize2 } from '../../../nls.js';
+import { localize, localize2 } from '../../../nls.js';
 import { Action2, registerAction2 } from '../../../platform/actions/common/actions.js';
 import { Categories } from '../../../platform/action/common/actionCommonCategories.js';
+import { IConfigurationService } from '../../../platform/configuration/common/configuration.js';
+import { Extensions as ConfigurationExtensions, IConfigurationRegistry } from '../../../platform/configuration/common/configurationRegistry.js';
+import { Registry } from '../../../platform/registry/common/platform.js';
+import { IWorkbenchContribution, registerWorkbenchContribution2, WorkbenchPhase } from '../../../workbench/common/contributions.js';
 import type { IWorkbenchConstructionOptions, IWorkspace, IWorkspaceProvider } from '../../../workbench/browser/web.api.js';
 import { AuthenticationSessionInfo } from '../../../workbench/services/authentication/browser/authenticationService.js';
 import type { IURLCallbackProvider } from '../../../workbench/services/url/browser/urlService.js';
@@ -622,9 +626,24 @@ function readCookie(name: string): string | undefined {
 	const secretStorageCrypto = secretStorageKeyPath && ServerKeyedAESCrypto.supported()
 		? new ServerKeyedAESCrypto(secretStorageKeyPath) : new TransparentCrypto();
 
+	// VS Code for Android: the app adds this marker to the user agent of its WebView
+	const isAndroidApp = / VSCodeAndroid\b/.test(navigator.userAgent);
+	if (isAndroidApp) {
+		registerAndroidAppContributions();
+	}
+
 	// Create workbench
 	create(mainWindow.document.body, {
 		...config,
+		configurationDefaults: isAndroidApp ? {
+			// The app sends the shortcuts of physical keyboards as the keys of a US keyboard
+			// (MainActivity#shortcutByLetter in the app), read from their key code: the position
+			// and the character the browser gives follow the layout of the physical keyboard
+			// (Ctrl+Z read as Ctrl+W on AZERTY). Defaults only: settings of the user win.
+			'keyboard.dispatch': 'keyCode',
+			'keyboard.layout': 'us',
+			...config.configurationDefaults
+		} : config.configurationDefaults,
 		windowIndicator: config.windowIndicator ?? { label: '$(remote)', tooltip: `${product.nameShort} Web` },
 		settingsSyncOptions: config.settingsSyncOptions ? { enabled: config.settingsSyncOptions.enabled, } : undefined,
 		workspaceProvider: WorkspaceProvider.create(config),
@@ -638,22 +657,70 @@ function readCookie(name: string): string | undefined {
 	// "Open with" from a file manager adds an editor instead of reloading the workbench)
 	(mainWindow as unknown as { vscodeOpenFile?: (uri: string) => Promise<unknown> }).vscodeOpenFile =
 		uri => commands.executeCommand('vscode.open', URI.parse(uri));
-
-	// Developer tools in the page, shown by the app that embeds the workbench (VS Code for Android:
-	// the WebView has no developer tools of its own on the device)
-	if (/ VSCodeAndroid\b/.test(navigator.userAgent)) {
-		registerAction2(class extends Action2 {
-			constructor() {
-				super({
-					id: 'workbench.action.toggleDevTools',
-					title: localize2('toggleDevTools', "Toggle Developer Tools"),
-					category: Categories.Developer,
-					f1: true
-				});
-			}
-			run(): void {
-				(mainWindow as unknown as { vscodeToggleDevTools?: () => void }).vscodeToggleDevTools?.();
-			}
-		});
-	}
 })();
+
+/**
+ * VS Code for Android: settings and commands for the app that embeds the workbench in a
+ * WebView, which talks to it through functions of the window (android/app/src/main/assets/vsdroid-bridge.js).
+ */
+function registerAndroidAppContributions(): void {
+	type AppWindow = { vscodeToggleDevTools?: () => void; vscodeSetVirtualKeyboard?: (mode: string) => void; __vscodeVirtualKeyboard?: string };
+	const appWindow = mainWindow as unknown as AppWindow;
+
+	// Developer tools in the page, shown by the app (the WebView has no developer tools of its
+	// own on the device)
+	registerAction2(class extends Action2 {
+		constructor() {
+			super({
+				id: 'workbench.action.toggleDevTools',
+				title: localize2('toggleDevTools', "Toggle Developer Tools"),
+				category: Categories.Developer,
+				f1: true
+			});
+		}
+		run(): void {
+			appWindow.vscodeToggleDevTools?.();
+		}
+	});
+
+	// On-screen keyboard of Android
+	Registry.as<IConfigurationRegistry>(ConfigurationExtensions.Configuration).registerConfiguration({
+		id: 'android',
+		order: 16,
+		title: localize('androidConfigurationTitle', "Android"),
+		type: 'object',
+		properties: {
+			'android.virtualKeyboard': {
+				type: 'string',
+				enum: ['auto', 'never', 'always'],
+				enumDescriptions: [
+					localize('android.virtualKeyboard.auto', "Hidden while a physical keyboard is connected."),
+					localize('android.virtualKeyboard.never', "Never shown."),
+					localize('android.virtualKeyboard.always', "Shown when an input is focused, even with a physical keyboard (Android decides).")
+				],
+				default: 'auto',
+				description: localize('android.virtualKeyboard', "Controls when the on-screen keyboard of Android is shown.")
+			}
+		}
+	});
+
+	class VirtualKeyboardContribution implements IWorkbenchContribution {
+		static readonly ID = 'workbench.contrib.androidVirtualKeyboard';
+
+		constructor(@IConfigurationService configurationService: IConfigurationService) {
+			const update = () => {
+				const mode = configurationService.getValue<string>('android.virtualKeyboard') ?? 'auto';
+				// Kept for the bridge, which may be injected later
+				appWindow.__vscodeVirtualKeyboard = mode;
+				appWindow.vscodeSetVirtualKeyboard?.(mode);
+			};
+			update();
+			configurationService.onDidChangeConfiguration(e => {
+				if (e.affectsConfiguration('android.virtualKeyboard')) {
+					update();
+				}
+			});
+		}
+	}
+	registerWorkbenchContribution2(VirtualKeyboardContribution.ID, VirtualKeyboardContribution, WorkbenchPhase.BlockRestore);
+}

@@ -123,6 +123,13 @@
 	// shows Eruda, developer tools in the page (elements, console, network, storage...)
 	window.vscodeToggleDevTools = () => bridge.postMessage(JSON.stringify({ type: 'devtools.toggle' }));
 
+	// Setting android.virtualKeyboard (auto, never, always): when the app hides the on-screen
+	// keyboard. The workbench may have read it before this script was injected.
+	window.vscodeSetVirtualKeyboard = mode => bridge.postMessage(JSON.stringify({ type: 'keyboard.virtual', mode }));
+	if (typeof window.__vscodeVirtualKeyboard === 'string') {
+		window.vscodeSetVirtualKeyboard(window.__vscodeVirtualKeyboard);
+	}
+
 	const originalClick = HTMLAnchorElement.prototype.click;
 	HTMLAnchorElement.prototype.click = function () {
 		if (this.hasAttribute('download') && /^(blob|data):/.test(this.href)) {
