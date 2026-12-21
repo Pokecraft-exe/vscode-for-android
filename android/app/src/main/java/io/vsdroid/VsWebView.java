@@ -30,6 +30,8 @@ public final class VsWebView extends WebView {
 	}
 
 	private Modifiers modifiers;
+	/** The input connection of the focused input of the page (see commitText). */
+	private InputConnection inputConnection;
 
 	public VsWebView(Context context) {
 		super(context);
@@ -52,7 +54,7 @@ public final class VsWebView extends WebView {
 			| android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
 			| EditorInfo.TYPE_TEXT_FLAG_NO_SUGGESTIONS;
 		outAttrs.imeOptions |= EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
-		return new InputConnectionWrapper(connection, true) {
+		inputConnection = new InputConnectionWrapper(connection, true) {
 			@Override
 			public boolean commitText(CharSequence text, int newCursorPosition) {
 				text = replaceLookAlikes(text);
@@ -71,6 +73,11 @@ public final class VsWebView extends WebView {
 
 			@Override
 			public boolean sendKeyEvent(KeyEvent event) {
+				// Characters sent as a key event of their own (no key code)
+				if (event.getAction() == KeyEvent.ACTION_MULTIPLE && event.getKeyCode() == KeyEvent.KEYCODE_UNKNOWN
+					&& event.getCharacters() != null) {
+					return commitText(event.getCharacters(), 1);
+				}
 				if (modifiers != null && modifiers.hasMetaState() && event.getAction() == KeyEvent.ACTION_DOWN) {
 					int meta = modifiers.consumeMetaState();
 					sendKey(event.getKeyCode(), meta);
@@ -79,6 +86,16 @@ public final class VsWebView extends WebView {
 				return super.sendKeyEvent(event);
 			}
 		};
+		return inputConnection;
+	}
+
+	/**
+	 * Types text in the focused input of the page, like the on-screen keyboard (look-alikes
+	 * replaced). False when no input has the focus.
+	 */
+	public boolean commitText(String text) {
+		InputConnection connection = inputConnection;
+		return connection != null && hasFocus() && connection.commitText(text, 1);
 	}
 
 	/**

@@ -754,7 +754,84 @@ public class MainActivity extends Activity implements ServerService.Listener, Ex
 			toggleFullscreen();
 			return true;
 		}
+		if (handleDeadKey(event)) {
+			return true;
+		}
 		return super.dispatchKeyEvent(shortcutByLetter(event));
+	}
+
+	/** Accent of a dead key of a physical keyboard (AltGr+2 = ~ on AZERTY), waiting for the next key. */
+	private int pendingAccent;
+	/** Key code whose release is swallowed (its press was handled by handleDeadKey). */
+	private int swallowedKeyUp = KeyEvent.KEYCODE_UNKNOWN;
+
+	/**
+	 * Dead keys of physical keyboards (~ ^ ` ´ ¨): composed here and typed as text. The page
+	 * composed them itself with the look-alike spacing characters ("˜", U+02DC instead of "~"),
+	 * which code and shells don't understand. Accent + space types the ASCII character, accent +
+	 * letter the accented letter (ñ, ê), accent + another key both characters.
+	 */
+	private boolean handleDeadKey(KeyEvent event) {
+		if (event.getDeviceId() == KeyCharacterMap.VIRTUAL_KEYBOARD || webView == null) {
+			return false;
+		}
+		if (event.getAction() == KeyEvent.ACTION_UP) {
+			if (event.getKeyCode() == swallowedKeyUp) {
+				swallowedKeyUp = KeyEvent.KEYCODE_UNKNOWN;
+				return true;
+			}
+			return false;
+		}
+		if (event.getAction() != KeyEvent.ACTION_DOWN) {
+			return false;
+		}
+		int c = event.getUnicodeChar();
+		if ((c & KeyCharacterMap.COMBINING_ACCENT) != 0) {
+			int accent = c & KeyCharacterMap.COMBINING_ACCENT_MASK;
+			swallowedKeyUp = event.getKeyCode();
+			if (pendingAccent == accent) {
+				// The dead key twice: the character itself
+				pendingAccent = 0;
+				webView.commitText(spacingAccent(accent));
+			} else {
+				pendingAccent = accent;
+			}
+			return true;
+		}
+		if (pendingAccent == 0 || KeyEvent.isModifierKey(event.getKeyCode())) {
+			return false;
+		}
+		int accent = pendingAccent;
+		pendingAccent = 0;
+		if (c == 0 || event.isCtrlPressed() || event.isMetaPressed()) {
+			// Escape, arrows, shortcuts...: the accent is dropped
+			return false;
+		}
+		String text;
+		int composed = KeyEvent.getDeadChar(accent, c);
+		if (c == ' ') {
+			text = spacingAccent(accent);
+		} else if (composed != 0) {
+			text = String.valueOf((char) composed);
+		} else {
+			text = spacingAccent(accent) + (char) c;
+		}
+		if (webView.commitText(text)) {
+			swallowedKeyUp = event.getKeyCode();
+			return true;
+		}
+		return false;
+	}
+
+	private static String spacingAccent(int accent) {
+		switch (accent) {
+			case 0x0303: return "~";
+			case 0x0302: return "^";
+			case 0x0300: return "`";
+			case 0x0301: return "\u00B4";
+			case 0x0308: return "\u00A8";
+			default: return String.valueOf((char) accent);
+		}
 	}
 
 	/**
